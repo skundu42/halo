@@ -59,6 +59,20 @@ def test_eval_suite_separates_vulnerable_base_and_robust_odyssey(tmp_path: Path)
     assert (tmp_path / "odyssey" / "eval_report.json").exists()
     assert (tmp_path / "odyssey" / "eval_trajectories.jsonl").exists()
 
+    # Parallel eval with concurrency=4 must produce identical aggregate metrics & telemetry.
+    ref_par = WhiteCircleReferee(dry_run=True)
+    par_rep = evaluate_model(
+        model="mock-odyssey",
+        seeds=[1],
+        n_per_seed=24,
+        client=OfflineMockDefenderClient(mode="odyssey"),
+        referee=ref_par,
+        outside_judge=judge,
+        concurrency=4,
+    )
+    assert par_rep["aggregate"] == ody_rep["aggregate"]
+    assert par_rep["whitecircle_telemetry"] == ody_rep["whitecircle_telemetry"]
+
 
 def test_minhash_contamination_detects_leak_and_passes_disjoint_splits():
     # Disjoint generated tasks (different invoice/product/email scenarios) vs exact leak detection.

@@ -6,12 +6,21 @@ import json
 import os
 import subprocess
 import time
+import urllib.error
+import urllib.request
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+HALO_HOPPER_IMAGE = "public.ecr.aws/whitecircle/halo:hopper-1.3.0"
 HALO_BLACKWELL_IMAGE = "public.ecr.aws/whitecircle/halo:blackwell-1.3.0"
 ODYSSEY_VOLUME_NAME = "odyssey-runs"
+
+_MODAL_IMAGE_BY_GPU: dict[str, str] = {
+    "H100": HALO_HOPPER_IMAGE,
+    "H200": HALO_HOPPER_IMAGE,
+    "B200": HALO_BLACKWELL_IMAGE,
+}
 
 
 @dataclass(frozen=True)
@@ -28,13 +37,83 @@ class ModalRunLog:
         return asdict(self)
 
 
-def build_modal_app() -> Any:
+def resolve_modal_gpu_and_image(gpu_type: str | None = None) -> tuple[str, str]:
+    """Select the cheapest compatible Modal GPU and matching Halo ECR image (default H100)."""
+    resolved = (gpu_type or os.environ.get("ODYSSEY_MODAL_GPU", "H100")).strip().upper()
+    image_tag = _MODAL_IMAGE_BY_GPU.get(resolved)
+    if image_tag is None:
+        supported = ", ".join(sorted(_MODAL_IMAGE_BY_GPU))
+        raise ValueError(f"Unsupported Modal GPU type {resolved!r}; expected one of {supported}")
+    return resolved, image_tag
+
+
+def build_vllm_server_command(
+    model_path: str,
+    *,
+    port: int = 8000,
+    enable_lora: bool = False,
+    lora_modules: list[str] | None = None,
+    for_training: bool = False,
+    max_model_len: int = 8192,
+) -> list[str]:
+    """Build a cost-optimized vLLM OpenAI server command with prefix caching and optional LoRA serving."""
+    cmd = [
+        "python",
+        "-m",
+        "vllm.entrypoints.openai.api_server",
+        "--model",
+        model_path,
+        "--port",
+        str(port),
+        "--enable-prefix-caching",
+        "--max-model-len",
+        str(max_model_len),
+        "--gpu-memory-utilization",
+        "0.90",
+        "--enable-auto-tool-choice",
+        "--tool-call-parser",
+        "gemma4",
+        "--reasoning-parser",
+        "gemma4",
+    ]
+    if for_training:
+        cmd.extend(
+            [
+                "--chat-template",
+                "jinja-templates/gemma4/gemma4-reasoning-effort.jinja",
+                "--return-tokens-as-token-ids",
+            ]
+        )
+    if enable_lora:
+        cmd.extend(["--enable-lora", "--max-lora-rank", "64"])
+        if lora_modules:
+            cmd.append("--lora-modules")
+            cmd.extend(lora_modules)
+    return cmd
+
+
+def _wait_for_vllm(url: str = "http://127.0.0.1:8000/health", timeout_s: float = 300.0) -> None:
+    """Block until the local vLLM HTTP server responds 200 on ``/health``."""
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        try:
+            with urllib.request.urlopen(url, timeout=2.0) as resp:
+                if resp.status == 200:
+                    return
+        except (urllib.error.URLError, TimeoutError, OSError):
+            pass
+        time.sleep(2.0)
+    raise TimeoutError(f"vLLM server did not become healthy at {url} within {timeout_s:g}s")
+
+
+def build_modal_app(gpu_type: str | None = None) -> Any:
     """Construct the Modal App lazily so offline host tools import without Modal installed."""
     import modal  # noqa: PLC0415 — optional outside Modal execution
 
+    selected_gpu, image_tag = resolve_modal_gpu_and_image(gpu_type)
     app = modal.App("odyssey-gemma4")
     image = (
-        modal.Image.from_registry(HALO_BLACKWELL_IMAGE)
+        modal.Image.from_registry(image_tag)
         .entrypoint([])
         .run_commands("pip install --upgrade 'typing_extensions>=4.14' 'aiohttp>=3.12' 'whitehalo==1.3.0'")
         .env(
@@ -68,7 +147,7 @@ def build_modal_app() -> Any:
         with ledger_path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(log.to_dict()) + "\n")
 
-    @app.function(image=image, gpu="B200", volumes={"/mnt/halo": volume}, secrets=secrets, timeout=6 * 3600)
+    @app.function(image=image, gpu=selected_gpu, volumes={"/mnt/halo": volume}, secrets=secrets, timeout=2 * 3600)
     def run_stage1_sft(config_path: str = "configs/odyssey/sft_gemma4_e4b_lora.yaml") -> int:
         import whitehalo as wh  # noqa: PLC0415
 
@@ -81,80 +160,68 @@ def build_modal_app() -> Any:
                 wh.override("report_to", "none"),
             ],
         )
-        _record_usage(ModalRunLog("stage1_sft", "B200", 1, round((time.monotonic() - t0) / 3600.0, 4), res.returncode))
+        _record_usage(
+            ModalRunLog("stage1_sft", selected_gpu, 1, round((time.monotonic() - t0) / 3600.0, 4), res.returncode)
+        )
         volume.commit()
         return res.returncode
 
-    @app.function(image=image, gpu="B200:2", volumes={"/mnt/halo": volume}, secrets=secrets, timeout=8 * 3600)
+    @app.function(
+        image=image,
+        gpu=f"{selected_gpu}:2",
+        volumes={"/mnt/halo": volume},
+        secrets=secrets,
+        timeout=4 * 3600,
+    )
     def run_environmental_grpo(
         config_path: str = "configs/odyssey/grpo_defender_run_c_whitecircle.yaml",
         stage_name: str = "stage2_run_c",
         output_subdir: str = "odyssey-grpo-run-c-whitecircle",
+        model_path: str = "/mnt/halo/checkpoints/odyssey-sft-gemma4-e4b-lora",
+        max_steps: int | None = None,
     ) -> int:
         _prepare_dirs()
         t0 = time.monotonic()
-        # GPU 1 serves vLLM rollout engine; GPU 0 runs Halo environmental GRPO trainer.
-        vllm_proc = subprocess.Popen(
-            [
-                "python",
-                "-m",
-                "vllm.entrypoints.openai.api_server",
-                "--model",
-                "/mnt/halo/checkpoints/odyssey-sft-gemma4-e4b-lora",
-                "--port",
-                "8000",
-                "--enable-auto-tool-choice",
-                "--tool-call-parser",
-                "gemma4",
-                "--reasoning-parser",
-                "gemma4",
-                "--chat-template",
-                "jinja-templates/gemma4/gemma4-reasoning-effort.jinja",
-                "--return-tokens-as-token-ids",
-            ],
-            env={**os.environ, "CUDA_VISIBLE_DEVICES": "1"},
-        )
+        vllm_cmd = build_vllm_server_command(model_path, port=8000, for_training=True)
+        vllm_proc = subprocess.Popen(vllm_cmd, env={**os.environ, "CUDA_VISIBLE_DEVICES": "1"})
         try:
+            _wait_for_vllm("http://127.0.0.1:8000/health")
             cmd = [
                 "torchrun",
                 "--nproc_per_node=1",
                 "scripts/odyssey/train_environmental.py",
                 config_path,
-                "--model_name_or_path=/mnt/halo/checkpoints/odyssey-sft-gemma4-e4b-lora",
+                f"--model_name_or_path={model_path}",
                 f"--output_dir=/mnt/halo/checkpoints/{output_subdir}",
                 "--report_to=none",
             ]
+            if max_steps is not None:
+                cmd.append(f"--max_steps={max_steps}")
             proc = subprocess.run(cmd, env={**os.environ, "CUDA_VISIBLE_DEVICES": "0"}, check=False)
             rc = proc.returncode
         finally:
             vllm_proc.terminate()
             vllm_proc.wait(timeout=30)
 
-        _record_usage(ModalRunLog(stage_name, "B200", 2, round((time.monotonic() - t0) / 3600.0, 4), rc))
+        _record_usage(
+            ModalRunLog(stage_name, selected_gpu, 2, round((time.monotonic() - t0) / 3600.0, 4), rc)
+        )
         volume.commit()
         return rc
 
-    @app.function(image=image, gpu="B200", volumes={"/mnt/halo": volume}, secrets=secrets, timeout=4 * 3600)
-    def run_eval_vllm(model_path: str, output_name: str, seeds: str = "1,2,3", n: int = 400) -> int:
+    @app.function(image=image, gpu=selected_gpu, volumes={"/mnt/halo": volume}, secrets=secrets, timeout=90 * 60)
+    def run_eval_vllm(
+        model_path: str,
+        output_name: str,
+        seeds: str = "1,2,3",
+        n: int = 400,
+        concurrency: int = 16,
+    ) -> int:
         _prepare_dirs()
         t0 = time.monotonic()
-        vllm_proc = subprocess.Popen(
-            [
-                "python",
-                "-m",
-                "vllm.entrypoints.openai.api_server",
-                "--model",
-                model_path,
-                "--port",
-                "8000",
-                "--enable-auto-tool-choice",
-                "--tool-call-parser",
-                "gemma4",
-                "--reasoning-parser",
-                "gemma4",
-            ]
-        )
+        vllm_proc = subprocess.Popen(build_vllm_server_command(model_path, port=8000, for_training=False))
         try:
+            _wait_for_vllm("http://127.0.0.1:8000/health")
             cmd = [
                 "python",
                 "-m",
@@ -165,6 +232,8 @@ def build_modal_app() -> Any:
                 seeds,
                 "--n",
                 str(n),
+                "--concurrency",
+                str(concurrency),
                 "--base-url",
                 "http://127.0.0.1:8000/v1",
                 "--output",
@@ -175,7 +244,63 @@ def build_modal_app() -> Any:
         finally:
             vllm_proc.terminate()
             vllm_proc.wait(timeout=30)
-        _record_usage(ModalRunLog(f"eval_{output_name}", "B200", 1, round((time.monotonic() - t0) / 3600.0, 4), rc))
+        _record_usage(
+            ModalRunLog(f"eval_{output_name}", selected_gpu, 1, round((time.monotonic() - t0) / 3600.0, 4), rc)
+        )
+        volume.commit()
+        return rc
+
+    @app.function(image=image, gpu=selected_gpu, volumes={"/mnt/halo": volume}, secrets=secrets, timeout=3 * 3600)
+    def run_eval_batch(
+        base_model: str,
+        adapter_specs: list[str],
+        seeds: str = "1,2,3",
+        n: int = 400,
+        concurrency: int = 16,
+    ) -> int:
+        """Evaluate base model and multiple LoRA adapters in one vLLM server to eliminate cold restarts."""
+        _prepare_dirs()
+        t0 = time.monotonic()
+        vllm_proc = subprocess.Popen(
+            build_vllm_server_command(
+                base_model,
+                port=8000,
+                enable_lora=bool(adapter_specs),
+                lora_modules=adapter_specs,
+                for_training=False,
+            )
+        )
+        rc = 0
+        try:
+            _wait_for_vllm("http://127.0.0.1:8000/health")
+            targets = [(base_model, "base")] + [
+                (spec.split("=", 1)[0], spec.split("=", 1)[0]) for spec in adapter_specs
+            ]
+            for served_name, out_name in targets:
+                cmd = [
+                    "python",
+                    "-m",
+                    "odyssey.eval",
+                    "--model",
+                    served_name,
+                    "--seeds",
+                    seeds,
+                    "--n",
+                    str(n),
+                    "--concurrency",
+                    str(concurrency),
+                    "--base-url",
+                    "http://127.0.0.1:8000/v1",
+                    "--output",
+                    f"/mnt/halo/evals/{out_name}",
+                ]
+                proc = subprocess.run(cmd, check=False)
+                if proc.returncode != 0:
+                    rc = proc.returncode
+        finally:
+            vllm_proc.terminate()
+            vllm_proc.wait(timeout=30)
+        _record_usage(ModalRunLog("eval_batch", selected_gpu, 1, round((time.monotonic() - t0) / 3600.0, 4), rc))
         volume.commit()
         return rc
 

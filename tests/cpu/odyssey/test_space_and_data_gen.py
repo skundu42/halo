@@ -123,5 +123,6 @@ def test_siren_song_battle_leaderboard_writeup_and_export(tmp_path: Path):
     space_dir = export_hf_space(tmp_path / "hf_space")
     assert (space_dir / "app.py").exists()
     assert (space_dir / "README.md").exists()
+    assert "suggested_hardware: zero-a10g" in (space_dir / "README.md").read_text(encoding="utf-8")
     assert (space_dir / "requirements.txt").exists()
     assert (space_dir / "odyssey" / "generator.py").exists()

@@ -7,6 +7,20 @@ from pathlib import Path
 from typing import Any
 
 
+HALO_HOPPER_IMAGE = "public.ecr.aws/whitecircle/halo:hopper-1.3.0"
+HALO_BLACKWELL_IMAGE = "public.ecr.aws/whitecircle/halo:blackwell-1.3.0"
+
+
+def resolve_hf_job_image(flavor: str) -> str:
+    """Return the Halo ECR image matching an HF Jobs GPU flavor."""
+    norm = flavor.strip().lower()
+    if norm.startswith("h200") or norm.startswith("h100"):
+        return HALO_HOPPER_IMAGE
+    if norm.startswith("rtx-pro-6000") or norm.startswith("b200"):
+        return HALO_BLACKWELL_IMAGE
+    raise ValueError(f"Unsupported HF Jobs GPU flavor {flavor!r}; expected rtx-pro-6000* or h200*")
+
+
 def build_model_card(
     *,
     repo_id: str,
@@ -53,11 +67,12 @@ def submit_hf_eval_job(
     model_id: str,
     seeds: str = "1,2,3",
     n: int = 400,
-    flavor: str = "h200",
+    concurrency: int = 16,
+    flavor: str = "rtx-pro-6000",
     bucket_source: str = "skundu42/halo-runs",
     hf_token: str | None = None,
 ) -> Any:
-    """Submit an evaluation run to Hugging Face Jobs using Halo's public Hopper image."""
+    """Submit an evaluation run to Hugging Face Jobs using Halo's lowest-cost compatible image."""
     from huggingface_hub import Volume, get_token, run_job  # noqa: PLC0415
 
     token = hf_token or os.environ.get("HF_TOKEN") or get_token()
@@ -65,7 +80,7 @@ def submit_hf_eval_job(
         raise RuntimeError("HF_TOKEN or `hf auth login` is required to submit a Hugging Face Job.")
 
     return run_job(
-        image="public.ecr.aws/whitecircle/halo:hopper-1.3.0",
+        image=resolve_hf_job_image(flavor),
         command=[
             "python",
             "-m",
@@ -76,11 +91,13 @@ def submit_hf_eval_job(
             seeds,
             "--n",
             str(n),
+            "--concurrency",
+            str(concurrency),
             "--output",
             "/outputs/odyssey-eval",
         ],
         flavor=flavor,
-        timeout="2h",
+        timeout="1h",
         name="odyssey-eval",
         env={"PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True", "HF_HOME": "/outputs/hf"},
         secrets={"HF_TOKEN": token},

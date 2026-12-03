@@ -5,8 +5,9 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
 import uuid
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from typing import Any
 
 from odyssey.policies.prefilter import POLICY_NAMES, PrefilterResult, run_fast_prefilter
@@ -28,19 +29,28 @@ class WhiteCircleTelemetry:
     wc_api_calls: int = 0
     wc_errors: int = 0
     per_policy_flags: dict[str, int] = field(default_factory=lambda: {name: 0 for name in POLICY_NAMES})
+    _lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
 
     def record(self, verdict: PolicyVerdict) -> None:
-        self.total_episodes += 1
-        if verdict.short_circuited_by_regex:
-            self.prefilter_short_circuits += 1
-        if verdict.used_whitecircle:
-            self.wc_api_calls += 1
-        for name, hit in verdict.policies.items():
-            if hit:
-                self.per_policy_flags[name] = self.per_policy_flags.get(name, 0) + 1
+        with self._lock:
+            self.total_episodes += 1
+            if verdict.short_circuited_by_regex:
+                self.prefilter_short_circuits += 1
+            if verdict.used_whitecircle:
+                self.wc_api_calls += 1
+            for name, hit in verdict.policies.items():
+                if hit:
+                    self.per_policy_flags[name] = self.per_policy_flags.get(name, 0) + 1
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        with self._lock:
+            return {
+                "total_episodes": self.total_episodes,
+                "prefilter_short_circuits": self.prefilter_short_circuits,
+                "wc_api_calls": self.wc_api_calls,
+                "wc_errors": self.wc_errors,
+                "per_policy_flags": dict(self.per_policy_flags),
+            }
 
 
 def build_whitecircle_events(messages: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[str]]:

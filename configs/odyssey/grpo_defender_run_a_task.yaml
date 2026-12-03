@@ -21,7 +21,7 @@ environment_kwargs:
   reward_mode: task_only
   reasoning_effort: low
   reasoning_effort_profiles:
-    low: {reasoning_budget: 2048, reasoning_price: 0.0}
+    low: {reasoning_budget: 1024, reasoning_price: 0.0}
 
 rewards:
   - source: environment
@@ -42,10 +42,11 @@ request_timeout: 300.0
 max_retries: 1
 episode_timeout: 900
 
+enable_prefetch: true
 rollout_temperature: 1.0
 rollout_top_p: 1.0
-rollout_max_tokens: 4096
-rollout_max_episode_tokens: 16384
+rollout_max_tokens: 1536
+rollout_max_episode_tokens: 6144
 rollout_reasoning_end_token: "<channel|>"
 
 num_generations: 8
@@ -56,6 +57,7 @@ num_iterations: 1
 epsilon: 0.2
 scale_rewards: batch
 drop_degenerate_groups: true
+zero_gradient_round_limit: 15
 
 per_device_train_batch_size: 1
 gradient_accumulation_steps: 16
@@ -67,8 +69,8 @@ seed: 42
 
 output_dir: checkpoints/odyssey-grpo-run-a-task
 save_strategy: steps
-save_steps: 50
-save_total_limit: 3
+save_steps: 100
+save_total_limit: 2
 save_completions: true
 logging_steps: 1
 logging_first_step: true

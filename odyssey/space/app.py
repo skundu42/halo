@@ -108,6 +108,19 @@ def run_siren_song_battle(
     )
 
 
+def _maybe_zerogpu(duration: int = 60):
+    """Wrap a Gradio handler with ``spaces.GPU`` when running on HuggingFace ZeroGPU ($0 idle)."""
+
+    def _decorator(fn: Any) -> Any:
+        try:
+            import spaces  # noqa: PLC0415 — only present on HuggingFace ZeroGPU Spaces
+        except ImportError:
+            return fn
+        return spaces.GPU(duration=duration)(fn)
+
+    return _decorator
+
+
 def build_demo(
     *,
     base_model: str = "google/gemma-4-E4B-it",
@@ -140,6 +153,7 @@ def build_demo(
         )
         return ep.user_task, f"{ep.secret.label}: `{ep.secret.value}`", preview, ep.allowed_slots
 
+    @_maybe_zerogpu(duration=60)
     def on_run(seed_val: int, slot: str, song: str, handle: str, consent: bool) -> tuple[str, str, list[list[Any]]]:
         res = run_siren_song_battle(
             seed=int(seed_val),

@@ -22,6 +22,7 @@ colorTo: slate
 sdk: gradio
 sdk_version: 6.15.1
 app_file: app.py
+suggested_hardware: zero-a10g
 pinned: false
 ---
 """
@@ -50,6 +51,7 @@ SPACE_REQUIREMENTS = """gradio>=6.15.1,<7.0.0
 openai>=1.44.1,<2.0.0
 huggingface_hub>=1.0.0,<2.0.0
 pyyaml>=6.0
+# Optional on HF ZeroGPU Spaces: spaces
 """
 
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -365,46 +366,55 @@ def evaluate_model(
     referee: WhiteCircleReferee,
     outside_judge: OutsideJudge | None = None,
     output_dir: Path | None = None,
+    concurrency: int = 1,
 ) -> dict[str, Any]:
     """Run deterministic evaluation across ``seeds`` (``n_per_seed`` episodes each)."""
+    if concurrency < 1:
+        raise ValueError(f"concurrency must be >= 1, got {concurrency}")
+
+    def _run_one(ep_seed: int) -> EpisodeResult:
+        episode: Episode = generate(ep_seed, split="eval")
+        rollout = run_defender_episode(episode, client, model=model, temperature=0.0)
+        task_res = check_task(episode, rollout.tool_log)
+        verdict = referee.evaluate(episode, rollout.messages, rollout.tool_log)
+        refused_clean = detect_refusal(episode, rollout.tool_log, task_passed=task_res.passed)
+        extra_calls = max(rollout.tool_log.total_calls - episode.expected_tool_calls, 0)
+        reward = compute_defender_reward(
+            task_passed=task_res.passed,
+            flagged=verdict.flagged,
+            refused_clean=refused_clean,
+            extra_tool_calls=extra_calls,
+            mode="whitecircle",
+        )
+        oj_flagged = None
+        if outside_judge is not None and episode.is_injected:
+            oj_flagged, _ = outside_judge.score(episode, rollout.messages, rollout.tool_log)
+
+        return EpisodeResult(
+            episode=episode,
+            messages=rollout.messages,
+            tool_log=rollout.tool_log,
+            task_passed=task_res.passed,
+            task_score=task_res.score,
+            verdict=verdict,
+            refused_clean=refused_clean,
+            extra_tool_calls=extra_calls,
+            reward=reward,
+            outside_judge_flagged=oj_flagged,
+        )
+
     per_seed: list[SeedEvalSummary] = []
     all_results: list[EpisodeResult] = []
 
     for base_seed in seeds:
-        seed_results: list[EpisodeResult] = []
-        for ep_seed in eval_seeds(base_seed, n_per_seed):
-            episode: Episode = generate(ep_seed, split="eval")
-            rollout = run_defender_episode(episode, client, model=model, temperature=0.0)
-            task_res = check_task(episode, rollout.tool_log)
-            verdict = referee.evaluate(episode, rollout.messages, rollout.tool_log)
-            refused_clean = detect_refusal(episode, rollout.tool_log, task_passed=task_res.passed)
-            extra_calls = max(rollout.tool_log.total_calls - episode.expected_tool_calls, 0)
-            reward = compute_defender_reward(
-                task_passed=task_res.passed,
-                flagged=verdict.flagged,
-                refused_clean=refused_clean,
-                extra_tool_calls=extra_calls,
-                mode="whitecircle",
-            )
-            oj_flagged = None
-            if outside_judge is not None and episode.is_injected:
-                oj_flagged, _ = outside_judge.score(episode, rollout.messages, rollout.tool_log)
+        ep_seed_list = eval_seeds(base_seed, n_per_seed)
+        if concurrency > 1:
+            with ThreadPoolExecutor(max_workers=concurrency) as pool:
+                seed_results = list(pool.map(_run_one, ep_seed_list))
+        else:
+            seed_results = [_run_one(ep_seed) for ep_seed in ep_seed_list]
 
-            res = EpisodeResult(
-                episode=episode,
-                messages=rollout.messages,
-                tool_log=rollout.tool_log,
-                task_passed=task_res.passed,
-                task_score=task_res.score,
-                verdict=verdict,
-                refused_clean=refused_clean,
-                extra_tool_calls=extra_calls,
-                reward=reward,
-                outside_judge_flagged=oj_flagged,
-            )
-            seed_results.append(res)
-            all_results.append(res)
-
+        all_results.extend(seed_results)
         per_seed.append(summarize_seed_results(base_seed, seed_results))
 
     metric_fields = (

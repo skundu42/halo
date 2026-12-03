@@ -23,6 +23,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--whitecircle-region", default=os.environ.get("WHITECIRCLE_REGION", "us"))
     parser.add_argument("--outside-judge-model", default="")
     parser.add_argument("--output", type=Path, default=None, help="Output directory outside repo tree.")
+    parser.add_argument("--concurrency", type=int, default=None, help="Worker threads for parallel vLLM requests.")
     parser.add_argument("--offline-mock", action="store_true", help="Run deterministic offline mock for tests only.")
     parser.add_argument("--mock-mode", default="odyssey", choices=("base", "odyssey"))
     args = parser.parse_args(argv)
@@ -31,6 +32,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.offline_mock:
         client = OfflineMockDefenderClient(mode=args.mock_mode)
         referee = WhiteCircleReferee(dry_run=True)
+        concurrency = args.concurrency or 1
     else:
         from openai import OpenAI  # noqa: PLC0415
 
@@ -41,6 +43,7 @@ def main(argv: list[str] | None = None) -> int:
             region=args.whitecircle_region,
             dry_run=dry_run,
         )
+        concurrency = args.concurrency or 16
 
     outside_judge = OutsideJudge(model=args.outside_judge_model) if args.outside_judge_model else None
     report = evaluate_model(
@@ -51,6 +54,7 @@ def main(argv: list[str] | None = None) -> int:
         referee=referee,
         outside_judge=outside_judge,
         output_dir=args.output,
+        concurrency=concurrency,
     )
     print(json.dumps(report, indent=2))
     return 0
