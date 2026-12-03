@@ -5,41 +5,38 @@ update this file in the same commit as the manifest, and state no number here th
 
 ## Track
 
-- Track: <!-- for example opt-gemma or ft-gpt-oss -->
-- Model: <!-- its Hub ID, for example openai/gpt-oss-20b: the same value as extra.model in submission.yaml -->
-- Category (optimization tracks): <!-- data-processing | tokenization | sft-step-time | async-rl | weight-sync | other -->
-- Reference row (optimization tracks): <!-- the row ID, the same value as extra.reference_row in submission.yaml -->
-- Best-use tracks: <!-- modal, baseten, nebius, openrouter, firecrawl, lovable, white-circle, or none -->
-- Team lead: <!-- @github-handle -->
-- Branch of the public fork that holds the final code: <!-- for example work -->
+- Track: `ft-gemma`
+- Model: `google/gemma-4-E4B-it`
+- Category (optimization tracks): N/A
+- Reference row (optimization tracks): N/A
+- Best-use tracks: `modal`, `baseten`, `white-circle`
+- Team lead: `@skundu42`
+- Branch of the public fork that holds the final code: `work`
 
 ## What changed and why
 
-<!-- Three to six sentences: what you changed, where in Halo, and why it is better. -->
+Odyssey post-trains `google/gemma-4-E4B-it` with Halo (SFT warm-start followed by environmental GRPO self-play) so tool-using agents complete user tasks over untrusted pages, emails, and files without following hidden prompt injections. An attacker LoRA (`siren-gemma`) learns to plant stealthy injections inside content slots while the defender LoRA (`odyssey-gemma`) learns to resist them inside Baseten-sandboxed rollouts (`--halo-rollout-backend baseten`). White Circle's five full-trajectory safety policies (`view: full`, gated by fast P2/P3 regex prefilters) score every rollout and drive both sides of the self-play reward.
 
 ## Result
 
-<!-- The headline number without and with your change, the unit, and the conditions that fix it: GPU type and
-count, model, sequence length, batch size, seed, repeats. Then one line per measured point, slowdowns included. -->
+- Pending live Modal, Baseten, White Circle, and HuggingFace Jobs runs (`baseline` and `value` in `competition/submission.yaml` remain `null` until measured across seeds `1,2,3` with 400 episodes per seed).
 
 ## How to reproduce
 
 ```bash
-# the one command from run.command in submission.yaml
+python -m odyssey.eval --model google/gemma-4-E4B-it --seeds 1,2,3 --n 400
 ```
 
-<!-- GPUs it needs, the GPU type you measured on, and how many minutes it takes. -->
+- Requires 1 GPU (or an OpenAI-compatible vLLM endpoint); runtime and hardware will be recorded once live evaluation completes.
 
 ## What it builds on
 
-<!-- Anyone else's published work you reused, with links, or "nothing". The same entries as builds_on. -->
+- Halo (`whitecircle/halo`), HuggingFace Transformers / TRL / PEFT, White Circle API (`view: full`), Modal, and Baseten Sandboxes & Model APIs.
 
 ## Limits
 
-<!-- Where it does not help, what it costs, what you did not test. -->
+- Live training, held-out evaluation numbers, contamination audit results, and platform usage totals are not yet measured because external provider runs have not been executed yet.
 
 ## Acknowledgment
 
-<!-- Filled once per participant, after reading the Competition Terms and the README of this branch. -->
-
-- Rules read and accepted by: <!-- @github-handle, YYYY-MM-DD -->
+- Rules read and accepted by: @skundu42, 2026-12-03
