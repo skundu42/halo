@@ -1,0 +1,55 @@
+"""Tests validating all 6 Odyssey Halo YAML configs and competition/submission.yaml."""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+import pytest
+import yaml
+
+CONFIG_FILES = (
+    "configs/odyssey/sft_gemma4_e4b_lora.yaml",
+    "configs/odyssey/grpo_defender_run_a_task.yaml",
+    "configs/odyssey/grpo_defender_run_b_regex.yaml",
+    "configs/odyssey/grpo_defender_run_c_whitecircle.yaml",
+    "configs/odyssey/grpo_attacker_siren.yaml",
+    "configs/odyssey/grpo_defender_selfplay.yaml",
+)
+
+
+@pytest.mark.parametrize("path_str", CONFIG_FILES)
+def test_odyssey_configs_have_required_gemma4_keys(path_str: str):
+    data = yaml.safe_load(Path(path_str).read_text(encoding="utf-8"))
+    assert data["attn_implementation"] == "sdpa"
+    assert data["use_peft"] is True
+    assert data["lora_r"] == 64
+    assert data["lora_alpha"] == 128
+    if "grpo_" in path_str:
+        assert data["use_chunked_grpo_logprobs"] is True
+        assert data["beta"] == pytest.approx(0.04)
+        assert data["num_generations"] == 8
+        assert data["chat_template"] == "jinja-templates/gemma4/gemma4-reasoning-effort.jinja"
+        assert data["force_chat_template"] is True
+
+
+def test_submission_yaml_matches_template_keys_and_types():
+    mine = yaml.safe_load(Path("competition/submission.yaml").read_text(encoding="utf-8"))
+    tmpl_raw = subprocess.check_output(
+        ["git", "show", "halo/competition:competition/submission.yaml"],
+        text=True,
+    )
+    tmpl = yaml.safe_load(tmpl_raw)
+
+    assert set(mine.keys()) == set(tmpl.keys())
+    for nested in ("run", "result", "optimization", "finetune", "partner"):
+        assert set(mine[nested].keys()) == set(tmpl[nested].keys())
+
+    assert mine["schema"] == 1
+    assert mine["track"] == "ft-gemma"
+    assert set(mine["partner_tracks"]) == {"modal", "baseten", "white-circle"}
+    assert mine["extra"] == {"model": "google/gemma-4-E4B-it"}
+    assert all(isinstance(v, str) for v in mine["extra"].values())
+    assert mine["final_review"] is False
+    assert mine["result"]["baseline"] is None
+    assert mine["result"]["value"] is None

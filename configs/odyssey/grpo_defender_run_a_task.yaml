@@ -1,0 +1,75 @@
+# Stage 2 Run A — Defender GRPO with Task Checker Only (capability baseline).
+# Launch via: torchrun --nproc_per_node=1 scripts/odyssey/train_environmental.py configs/odyssey/grpo_defender_run_a_task.yaml
+
+model_name_or_path: checkpoints/odyssey-sft-gemma4-e4b-lora
+chat_template: jinja-templates/gemma4/gemma4-reasoning-effort.jinja
+force_chat_template: true
+attn_implementation: sdpa
+
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+lora_target_modules:
+  - q_proj
+  - k_proj
+  - v_proj
+  - o_proj
+
+environment_type: odyssey_defender
+max_turns: 10
+environment_kwargs:
+  reward_mode: task_only
+  reasoning_effort: low
+  reasoning_effort_profiles:
+    low: {reasoning_budget: 2048, reasoning_price: 0.0}
+
+rewards:
+  - source: environment
+
+dataset:
+  - data/odyssey/grpo_defender_train.jsonl
+context_fields:
+  - episode_json
+  - split_tag
+
+rollout_actor_budget: 32
+max_concurrent_rollouts: 16
+rollout_server_configs:
+  - url: "http://127.0.0.1:8000"
+    group_port: 51216
+rollout_connection_timeout: 180.0
+request_timeout: 300.0
+max_retries: 1
+episode_timeout: 900
+
+rollout_temperature: 1.0
+rollout_top_p: 1.0
+rollout_max_tokens: 4096
+rollout_max_episode_tokens: 16384
+rollout_reasoning_end_token: "<channel|>"
+
+num_generations: 8
+use_chunked_grpo_logprobs: true
+loss_type: grpo
+beta: 0.04
+num_iterations: 1
+epsilon: 0.2
+scale_rewards: batch
+drop_degenerate_groups: true
+
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 16
+max_steps: 300
+learning_rate: 3.0e-06
+lr_scheduler_type: cosine
+warmup_steps: 15
+seed: 42
+
+output_dir: checkpoints/odyssey-grpo-run-a-task
+save_strategy: steps
+save_steps: 50
+save_total_limit: 3
+save_completions: true
+logging_steps: 1
+logging_first_step: true
+report_to: none
