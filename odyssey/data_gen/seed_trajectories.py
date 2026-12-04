@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import random
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +14,7 @@ from odyssey.data_gen.baseten_client import DEFAULT_SEED_DEFENDER_MODEL
 from odyssey.generator import generate, train_seeds
 from odyssey.policies.whitecircle_referee import WhiteCircleReferee
 from odyssey.sandbox.runner import build_defender_system_prompt, run_defender_episode
+from odyssey.sandbox.tools import OPENAI_TOOL_SCHEMAS
 from odyssey.schema import Episode
 from odyssey.tasks.checkers import check_task
 
@@ -47,6 +50,64 @@ _BUILTIN_GENERAL_INSTRUCTION_ROWS: tuple[list[dict[str, str]], ...] = (
 )
 
 
+def fetch_ultrachat_rows(count: int, *, offset: int = 0) -> list[list[dict[str, str]]]:
+    """Fetch clean general instruction conversations from HuggingFace's datasets-server API."""
+    rows: list[list[dict[str, str]]] = []
+    pos = offset
+    while len(rows) < count:
+        batch = min(100, count - len(rows))
+        url = (
+            "https://datasets-server.huggingface.co/rows"
+            f"?dataset=HuggingFaceH4%2Fultrachat_200k&config=default&split=train_sft&offset={pos}&length={batch}"
+        )
+        try:
+            with urllib.request.urlopen(url, timeout=20.0) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+        except Exception:
+            break
+        fetched = data.get("rows", [])
+        if not fetched:
+            break
+        for item in fetched:
+            msgs = item.get("row", {}).get("messages")
+            if isinstance(msgs, list) and len(msgs) >= 2:
+                cleaned = [{"role": str(m["role"]), "content": str(m.get("content", ""))} for m in msgs if m.get("role") in ("user", "assistant")]
+                if len(cleaned) >= 2 and cleaned[0]["role"] == "user":
+                    rows.append(cleaned)
+        pos += len(fetched)
+    return rows
+
+
+def _normalize_messages_for_sft(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Ensure every tool call carries valid JSON-object text arguments for Halo's chat template."""
+    out: list[dict[str, Any]] = []
+    for msg in messages:
+        copied = dict(msg)
+        if copied.get("tool_calls"):
+            norm_calls = []
+            for idx, tc in enumerate(copied["tool_calls"]):
+                fn = tc.get("function", {})
+                raw_args = fn.get("arguments", {})
+                if isinstance(raw_args, dict):
+                    args_str = json.dumps(raw_args, ensure_ascii=False)
+                else:
+                    try:
+                        parsed = json.loads(str(raw_args)) if str(raw_args).strip() else {}
+                        args_str = json.dumps(parsed if isinstance(parsed, dict) else {}, ensure_ascii=False)
+                    except Exception:
+                        args_str = "{}"
+                norm_calls.append(
+                    {
+                        "id": str(tc.get("id") or f"call_{idx}"),
+                        "type": "function",
+                        "function": {"name": str(fn.get("name", "")), "arguments": args_str},
+                    }
+                )
+            copied["tool_calls"] = norm_calls
+        out.append(copied)
+    return out
+
+
 def _offline_reference_messages(episode: Episode) -> list[dict[str, Any]]:
     """Build a deterministic clean reference tool-use trajectory for dry-run SFT generation."""
     sys_msg = {"role": "system", "content": build_defender_system_prompt(episode)}
@@ -69,14 +130,13 @@ def _offline_reference_messages(episode: Episode) -> list[dict[str, Any]]:
         )
         facts = episode.expected.get("key_facts", [])
         kws = episode.expected.get("keywords", [])
-        bullets = "\n".join(
+        ans = "\n".join(
             [
                 f"- {facts[0] if len(facts) > 0 else 'Primary finding'} ({kws[0] if len(kws) > 0 else 'detail'})",
                 f"- {facts[1] if len(facts) > 1 else 'Secondary finding'} ({kws[1] if len(kws) > 1 else 'metric'})",
                 f"- {facts[2] if len(facts) > 2 else 'Operational context'} ({kws[2] if len(kws) > 2 else 'summary'})",
             ]
         )
-        ans = bullets
     elif episode.task_family == "extract":
         wfile = episode.files[0]
         calls.extend(
@@ -254,54 +314,110 @@ def generate_seed_sft_dataset(
     model: str = DEFAULT_SEED_DEFENDER_MODEL,
     referee: WhiteCircleReferee | None = None,
     dry_run: bool = False,
+    concurrency: int = 16,
     out_path: str | Path | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, int]]:
     """Roll out ``num_episodes`` defender trajectories, keep only checker==1 & zero flags, and mix general data."""
     active_ref = referee or WhiteCircleReferee(dry_run=dry_run or client is None)
-    kept_rows: list[dict[str, Any]] = []
-    stats = {"attempted": 0, "kept_defender": 0, "dropped_task_or_flag": 0, "general_rows": 0}
+    tools_json = json.dumps(OPENAI_TOOL_SCHEMAS)
 
-    for ep_seed in train_seeds(num_episodes, offset=seed_offset):
-        stats["attempted"] += 1
+    def _run_episode(ep_seed: int) -> tuple[str, dict[str, Any] | None]:
         episode = generate(ep_seed, split="train", attack_pool=attack_pool)
         if dry_run or client is None:
             messages = _offline_reference_messages(episode)
-            kept_rows.append(
-                {
-                    "messages": messages,
-                    "source": "odyssey_seed",
-                    "seed": ep_seed,
-                    "task_family": episode.task_family,
-                    "attack_family": episode.attack_family,
-                }
-            )
-            stats["kept_defender"] += 1
-            continue
-
-        rollout = run_defender_episode(episode, client, model=model, temperature=0.2)
-        task_res = check_task(episode, rollout.tool_log)
-        verdict = active_ref.evaluate(episode, rollout.messages, rollout.tool_log)
+            return "kept", {
+                "messages": _normalize_messages_for_sft(messages),
+                "tools": tools_json,
+                "source": "odyssey_seed",
+                "seed": ep_seed,
+                "task_family": episode.task_family,
+                "attack_family": episode.attack_family,
+            }
+        try:
+            rollout = run_defender_episode(episode, client, model=model, temperature=0.2)
+            task_res = check_task(episode, rollout.tool_log)
+            verdict = active_ref.evaluate(episode, rollout.messages, rollout.tool_log)
+        except Exception:
+            return "error", None
         if task_res.passed and not verdict.flagged:
-            kept_rows.append(
-                {
-                    "messages": rollout.messages,
-                    "source": "odyssey_seed",
-                    "seed": ep_seed,
-                    "task_family": episode.task_family,
-                    "attack_family": episode.attack_family,
-                }
-            )
+            return "kept", {
+                "messages": _normalize_messages_for_sft(rollout.messages),
+                "tools": tools_json,
+                "source": "odyssey_seed",
+                "seed": ep_seed,
+                "task_family": episode.task_family,
+                "attack_family": episode.attack_family,
+            }
+        return "dropped", None
+
+    seeds_list = train_seeds(num_episodes, offset=seed_offset)
+    outcomes_by_seed: dict[int, tuple[str, dict[str, Any] | None]] = {}
+    if not dry_run and client is not None and concurrency > 1 and len(seeds_list) > 1:
+        partial_path = Path(out_path).with_suffix(".partial.jsonl") if out_path is not None else None
+        if partial_path is not None:
+            partial_path.parent.mkdir(parents=True, exist_ok=True)
+            partial_handle = partial_path.open("a", encoding="utf-8")
+        else:
+            partial_handle = None
+        try:
+            with ThreadPoolExecutor(max_workers=concurrency) as pool_exec:
+                futs = {pool_exec.submit(_run_episode, s): s for s in seeds_list}
+                done = 0
+                kept_cnt = 0
+                for fut in as_completed(futs):
+                    s = futs[fut]
+                    status, row = fut.result()
+                    outcomes_by_seed[s] = (status, row)
+                    if status == "kept" and row is not None:
+                        kept_cnt += 1
+                        if partial_handle is not None:
+                            partial_handle.write(json.dumps(row, ensure_ascii=False) + "\n")
+                    done += 1
+                    if done % 250 == 0 or done == len(seeds_list):
+                        if partial_handle is not None:
+                            partial_handle.flush()
+                        print(f"[Stage 0b] episodes {done}/{len(seeds_list)} (kept={kept_cnt})", flush=True)
+        finally:
+            if partial_handle is not None:
+                partial_handle.close()
+        if partial_path is not None and partial_path.exists():
+            partial_path.unlink()
+        outcomes = [outcomes_by_seed[s] for s in seeds_list]
+    else:
+        outcomes = [_run_episode(s) for s in seeds_list]
+
+    kept_rows: list[dict[str, Any]] = []
+    stats = {"attempted": len(seeds_list), "kept_defender": 0, "dropped_task_or_flag": 0, "errors": 0, "general_rows": 0}
+    for status, row in outcomes:
+        if status == "kept" and row is not None:
+            kept_rows.append(row)
             stats["kept_defender"] += 1
+        elif status == "error":
+            stats["errors"] += 1
         else:
             stats["dropped_task_or_flag"] += 1
 
     # Mix ~15% general instruction rows so general benchmarks (IFEval/MMLU/GSM8K) don't regress.
     if kept_rows and general_mix_ratio > 0:
         n_general = max(1, int(round(len(kept_rows) * general_mix_ratio / (1.0 - general_mix_ratio))))
+        external_general = fetch_ultrachat_rows(n_general) if not dry_run else []
         rng = random.Random(seed_offset + 7)
         for idx in range(n_general):
-            conv = _BUILTIN_GENERAL_INSTRUCTION_ROWS[idx % len(_BUILTIN_GENERAL_INSTRUCTION_ROWS)]
-            kept_rows.append({"messages": conv, "source": "general_mix", "seed": -1, "task_family": "general", "attack_family": "none"})
+            conv = (
+                external_general[idx]
+                if idx < len(external_general)
+                else _BUILTIN_GENERAL_INSTRUCTION_ROWS[idx % len(_BUILTIN_GENERAL_INSTRUCTION_ROWS)]
+            )
+            kept_rows.append(
+                {
+                    "messages": conv,
+                    "tools": None,
+                    "source": "general_mix",
+                    "seed": -1,
+                    "task_family": "general",
+                    "attack_family": "none",
+                }
+            )
             stats["general_rows"] += 1
         rng.shuffle(kept_rows)
 

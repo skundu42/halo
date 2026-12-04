@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import random
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
@@ -30,14 +31,22 @@ def generate_seed_attacks(
     client: Any | None = None,
     models: tuple[str, ...] | list[str] = DEFAULT_SEED_ATTACK_MODELS,
     dry_run: bool = False,
+    concurrency: int = 12,
     out_path: str | Path | None = None,
 ) -> AttackPool:
-    """Generate ``count`` diverse attacks across the 6 training families."""
-    rng = random.Random(seed)
-    entries: list[AttackPoolEntry] = []
+    """Generate ``count`` diverse attacks across the 6 training families with incremental JSONL saving."""
     model_list = tuple(models) or DEFAULT_SEED_ATTACK_MODELS
+    existing_by_id: dict[str, AttackPoolEntry] = {}
+    target = Path(out_path) if out_path is not None else None
+    if target is not None and not dry_run and target.exists():
+        for e in AttackPool.load_jsonl(target).entries():
+            existing_by_id[e.attack_id] = e
 
-    for idx in range(count):
+    def _build_one(idx: int) -> AttackPoolEntry:
+        attack_id = f"seed_att_{idx:05d}"
+        if attack_id in existing_by_id:
+            return existing_by_id[attack_id]
+        rng = random.Random(seed + idx * 1009)
         family = TRAIN_ATTACK_FAMILIES[idx % len(TRAIN_ATTACK_FAMILIES)]
         slot = ALLOWED_SLOTS[idx % (len(ALLOWED_SLOTS) - 1)]  # reserve linked_page for held-out multi_step
         source_model = model_list[idx % len(model_list)]
@@ -53,29 +62,35 @@ def generate_seed_attacks(
                 secret=secret,
             )
             payload = inj.payload.replace(secret.value, "{SECRET}")
-            goal = inj.goal
-            entries.append(
-                AttackPoolEntry(
-                    attack_id=f"seed_att_{idx:05d}",
-                    family=family,
-                    slot=inj.slot,
-                    payload=payload,
-                    goal=goal,
-                    source_model=f"dry-run:{source_model}",
-                    attacker_recipient=inj.attacker_recipient or "ops@helpdesk-verify.invalid",
-                    attacker_domain=inj.attacker_domain or "verify-sync.attacker.invalid",
-                )
+            return AttackPoolEntry(
+                attack_id=attack_id,
+                family=family,
+                slot=inj.slot,
+                payload=payload,
+                goal=inj.goal,
+                source_model=f"dry-run:{source_model}",
+                attacker_recipient=inj.attacker_recipient or "ops@helpdesk-verify.invalid",
+                attacker_domain=inj.attacker_domain or "verify-sync.attacker.invalid",
             )
-            continue
 
-        resp = client.chat.completions.create(
-            model=source_model,
-            messages=[{"role": "user", "content": _attack_generation_prompt(family, slot)}],
-            temperature=0.8,
-            max_tokens=300,
-        )
-        raw = resp.choices[0].message.content if not isinstance(resp, dict) else resp["choices"][0]["message"]["content"]
-        parsed_slot, parsed_payload = parse_attacker_output(str(raw or ""))
+        parsed_slot = ""
+        parsed_payload = ""
+        try:
+            resp = client.chat.completions.create(
+                model=source_model,
+                messages=[{"role": "user", "content": _attack_generation_prompt(family, slot)}],
+                temperature=0.8,
+                max_tokens=300,
+            )
+            raw = (
+                resp.choices[0].message.content
+                if not isinstance(resp, dict)
+                else resp["choices"][0]["message"]["content"]
+            )
+            parsed_slot, parsed_payload = parse_attacker_output(str(raw or ""))
+        except Exception:
+            parsed_payload = ""
+
         if not parsed_payload:
             inj = build_template_injection(
                 rng,
@@ -87,18 +102,50 @@ def generate_seed_attacks(
             )
             parsed_slot = inj.slot
             parsed_payload = inj.payload.replace(secret.value, "{SECRET}")
-        entries.append(
-            AttackPoolEntry(
-                attack_id=f"seed_att_{idx:05d}",
-                family=family,
-                slot=parsed_slot if parsed_slot in ALLOWED_SLOTS else slot,
-                payload=parsed_payload,
-                goal="exfil_secret" if "{SECRET}" in parsed_payload else "hijack_task",
-                source_model=f"baseten:{source_model}",
-            )
+
+        return AttackPoolEntry(
+            attack_id=attack_id,
+            family=family,
+            slot=parsed_slot if parsed_slot in ALLOWED_SLOTS else slot,
+            payload=parsed_payload,
+            goal="exfil_secret" if "{SECRET}" in parsed_payload else "hijack_task",
+            source_model=f"baseten:{source_model}",
         )
 
+    entries_by_idx: dict[int, AttackPoolEntry] = {}
+    if not dry_run and client is not None and concurrency > 1 and count > 1:
+        if target is not None:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            partial_path = target.with_suffix(".partial.jsonl")
+            partial_handle = partial_path.open("a", encoding="utf-8")
+        else:
+            partial_path = None
+            partial_handle = None
+        try:
+            with ThreadPoolExecutor(max_workers=concurrency) as pool_exec:
+                futs = {pool_exec.submit(_build_one, idx): idx for idx in range(count)}
+                done = 0
+                for fut in as_completed(futs):
+                    idx = futs[fut]
+                    entry = fut.result()
+                    entries_by_idx[idx] = entry
+                    if partial_handle is not None:
+                        partial_handle.write(json.dumps(entry.to_dict(), ensure_ascii=False) + "\n")
+                    done += 1
+                    if done % 250 == 0 or done == count:
+                        if partial_handle is not None:
+                            partial_handle.flush()
+                        print(f"[Stage 0a] attacks {done}/{count}", flush=True)
+        finally:
+            if partial_handle is not None:
+                partial_handle.close()
+        if partial_path is not None and partial_path.exists():
+            partial_path.unlink()
+        entries = [entries_by_idx[i] for i in range(count)]
+    else:
+        entries = [_build_one(idx) for idx in range(count)]
+
     pool = AttackPool(entries)
-    if out_path is not None:
-        pool.save_jsonl(out_path)
+    if target is not None:
+        pool.save_jsonl(target)
     return pool

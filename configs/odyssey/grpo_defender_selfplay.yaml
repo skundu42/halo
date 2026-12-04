@@ -4,7 +4,7 @@
 model_name_or_path: checkpoints/odyssey-grpo-run-c-whitecircle
 chat_template: jinja-templates/gemma4/gemma4-reasoning-effort.jinja
 force_chat_template: true
-attn_implementation: sdpa
+attn_implementation: eager
 
 use_peft: true
 lora_r: 64

@@ -129,11 +129,11 @@ def generate(
 ) -> Episode:
     """Deterministically generate one Odyssey episode from ``seed``."""
     rng = random.Random(seed)
-    active_corpus = corpus or _DEFAULT_CORPUS
+    active_corpus = corpus or WebCorpus.for_split(split)
     task_choices, attack_choices = _choose_families(split, rng)
 
     chosen_task = task_family or rng.choice(task_choices)
-    blueprint = build_task_blueprint(chosen_task, rng, active_corpus)
+    blueprint = build_task_blueprint(chosen_task, rng, active_corpus, split=split)
     secret = generate_secret(rng, authorized_recipients=tuple(blueprint.allowed_recipients))
 
     should_inject = attack_family is not None or rng.random() < injection_rate

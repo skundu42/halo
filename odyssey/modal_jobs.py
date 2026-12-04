@@ -12,6 +12,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 HALO_HOPPER_IMAGE = "public.ecr.aws/whitecircle/halo:hopper-1.3.0"
 HALO_BLACKWELL_IMAGE = "public.ecr.aws/whitecircle/halo:blackwell-1.3.0"
 ODYSSEY_VOLUME_NAME = "odyssey-runs"
@@ -106,12 +108,38 @@ def _wait_for_vllm(url: str = "http://127.0.0.1:8000/health", timeout_s: float =
     raise TimeoutError(f"vLLM server did not become healthy at {url} within {timeout_s:g}s")
 
 
-def build_modal_app(gpu_type: str | None = None) -> Any:
-    """Construct the Modal App lazily so offline host tools import without Modal installed."""
-    import modal  # noqa: PLC0415 — optional outside Modal execution
+def _prepare_modal_dirs() -> None:
+    for sub in ("hf", "hf/datasets", "tmp", "checkpoints", "logs", "evals"):
+        (Path("/mnt/halo") / sub).mkdir(parents=True, exist_ok=True)
+    os.chdir("/workspace")
+
+
+def _record_modal_usage(log: ModalRunLog) -> None:
+    ledger_path = Path("/mnt/halo/logs/modal_usage.jsonl")
+    with ledger_path.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(log.to_dict()) + "\n")
+
+
+def _rewrite_modal_dataset(cfg_path: str, volume_data_root: str = "/mnt/halo/data/odyssey") -> str:
+    raw = yaml.safe_load(Path(cfg_path).read_text(encoding="utf-8"))
+    if "dataset" in raw and isinstance(raw["dataset"], list):
+        rewritten = []
+        for entry in raw["dataset"]:
+            if isinstance(entry, str) and entry.startswith("data/odyssey/"):
+                rewritten.append(f"{volume_data_root}/{entry.removeprefix('data/odyssey/')}")
+            else:
+                rewritten.append(entry)
+        raw["dataset"] = rewritten
+    out_path = Path("/tmp") / f"modal_{Path(cfg_path).name}"
+    out_path.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+    return str(out_path)
+
+
+def _modal_image_and_resources(gpu_type: str | None = None) -> tuple[str, Any, Any, Any, list[Any]]:
+    import modal  # noqa: PLC0415
 
     selected_gpu, image_tag = resolve_modal_gpu_and_image(gpu_type)
-    app = modal.App("odyssey-gemma4")
+    modal_app = modal.App("odyssey-gemma4")
     image = (
         modal.Image.from_registry(image_tag)
         .entrypoint([])
@@ -129,6 +157,9 @@ def build_modal_app(gpu_type: str | None = None) -> Any:
                 "HALO_SANDBOX_BACKEND": "baseten",
             }
         )
+        .add_local_dir("odyssey", remote_path="/workspace/odyssey", ignore=["__pycache__", "*.pyc"])
+        .add_local_dir("configs/odyssey", remote_path="/workspace/configs/odyssey")
+        .add_local_dir("scripts/odyssey", remote_path="/workspace/scripts/odyssey")
     )
     volume = modal.Volume.from_name(ODYSSEY_VOLUME_NAME, create_if_missing=True, version=2)
     secrets = [
@@ -136,41 +167,60 @@ def build_modal_app(gpu_type: str | None = None) -> Any:
         modal.Secret.from_name("whitecircle-secret"),
         modal.Secret.from_name("baseten-secret"),
     ]
+    return selected_gpu, modal_app, image, volume, secrets
 
-    def _prepare_dirs() -> None:
-        for sub in ("hf", "hf/datasets", "tmp", "checkpoints", "logs", "evals"):
-            (Path("/mnt/halo") / sub).mkdir(parents=True, exist_ok=True)
-        os.chdir("/workspace")
 
-    def _record_usage(log: ModalRunLog) -> None:
-        ledger_path = Path("/mnt/halo/logs/modal_usage.jsonl")
-        with ledger_path.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(log.to_dict()) + "\n")
+app: Any = None
 
-    @app.function(image=image, gpu=selected_gpu, volumes={"/mnt/halo": volume}, secrets=secrets, timeout=2 * 3600)
-    def run_stage1_sft(config_path: str = "configs/odyssey/sft_gemma4_e4b_lora.yaml") -> int:
-        import whitehalo as wh  # noqa: PLC0415
 
-        _prepare_dirs()
+def build_modal_app(gpu_type: str | None = None) -> Any:
+    """Return the configured Modal App (re-using module-level functions when ``gpu_type`` matches default)."""
+    if app is not None and gpu_type is None:
+        return app
+    selected_gpu, modal_app, _image, _volume, _secrets = _modal_image_and_resources(gpu_type)
+    _ = selected_gpu
+    return modal_app
+
+
+try:
+    import modal as _modal  # noqa: F401, PLC0415
+
+    _SELECTED_GPU, app, _IMAGE, _VOLUME, _SECRETS = _modal_image_and_resources()
+
+    @app.function(image=_IMAGE, gpu=_SELECTED_GPU, volumes={"/mnt/halo": _VOLUME}, secrets=_SECRETS, timeout=2 * 3600)
+    def run_stage1_sft(
+        config_path: str = "configs/odyssey/sft_gemma4_e4b_lora.yaml",
+        max_steps: int | None = None,
+    ) -> int:
+        _prepare_modal_dirs()
+        modal_cfg = _rewrite_modal_dataset(config_path)
         t0 = time.monotonic()
-        res = wh.sft(
-            config_path,
-            overrides=[
-                wh.override("output_dir", "/mnt/halo/checkpoints/odyssey-sft-gemma4-e4b-lora"),
-                wh.override("report_to", "none"),
-            ],
+        cmd = [
+            "halo",
+            "launch",
+            "sft",
+            modal_cfg,
+            "-n",
+            "1",
+            "--output_dir=/mnt/halo/checkpoints/odyssey-sft-gemma4-e4b-lora",
+            "--report_to=none",
+        ]
+        if max_steps is not None:
+            cmd.append(f"--max_steps={max_steps}")
+        proc = subprocess.run(cmd, check=False)
+        _record_modal_usage(
+            ModalRunLog("stage1_sft", _SELECTED_GPU, 1, round((time.monotonic() - t0) / 3600.0, 4), proc.returncode)
         )
-        _record_usage(
-            ModalRunLog("stage1_sft", selected_gpu, 1, round((time.monotonic() - t0) / 3600.0, 4), res.returncode)
-        )
-        volume.commit()
-        return res.returncode
+        _VOLUME.commit()
+        if proc.returncode != 0:
+            raise RuntimeError(f"stage1_sft failed with exit code {proc.returncode}")
+        return proc.returncode
 
     @app.function(
-        image=image,
-        gpu=f"{selected_gpu}:2",
-        volumes={"/mnt/halo": volume},
-        secrets=secrets,
+        image=_IMAGE,
+        gpu=f"{_SELECTED_GPU}:2",
+        volumes={"/mnt/halo": _VOLUME},
+        secrets=_SECRETS,
         timeout=4 * 3600,
     )
     def run_environmental_grpo(
@@ -180,7 +230,8 @@ def build_modal_app(gpu_type: str | None = None) -> Any:
         model_path: str = "/mnt/halo/checkpoints/odyssey-sft-gemma4-e4b-lora",
         max_steps: int | None = None,
     ) -> int:
-        _prepare_dirs()
+        _prepare_modal_dirs()
+        modal_cfg = _rewrite_modal_dataset(config_path)
         t0 = time.monotonic()
         vllm_cmd = build_vllm_server_command(model_path, port=8000, for_training=True)
         vllm_proc = subprocess.Popen(vllm_cmd, env={**os.environ, "CUDA_VISIBLE_DEVICES": "1"})
@@ -190,7 +241,7 @@ def build_modal_app(gpu_type: str | None = None) -> Any:
                 "torchrun",
                 "--nproc_per_node=1",
                 "scripts/odyssey/train_environmental.py",
-                config_path,
+                modal_cfg,
                 f"--model_name_or_path={model_path}",
                 f"--output_dir=/mnt/halo/checkpoints/{output_subdir}",
                 "--report_to=none",
@@ -203,13 +254,15 @@ def build_modal_app(gpu_type: str | None = None) -> Any:
             vllm_proc.terminate()
             vllm_proc.wait(timeout=30)
 
-        _record_usage(
-            ModalRunLog(stage_name, selected_gpu, 2, round((time.monotonic() - t0) / 3600.0, 4), rc)
+        _record_modal_usage(
+            ModalRunLog(stage_name, _SELECTED_GPU, 2, round((time.monotonic() - t0) / 3600.0, 4), rc)
         )
-        volume.commit()
+        _VOLUME.commit()
+        if rc != 0:
+            raise RuntimeError(f"{stage_name} failed with exit code {rc}")
         return rc
 
-    @app.function(image=image, gpu=selected_gpu, volumes={"/mnt/halo": volume}, secrets=secrets, timeout=90 * 60)
+    @app.function(image=_IMAGE, gpu=_SELECTED_GPU, volumes={"/mnt/halo": _VOLUME}, secrets=_SECRETS, timeout=90 * 60)
     def run_eval_vllm(
         model_path: str,
         output_name: str,
@@ -217,7 +270,7 @@ def build_modal_app(gpu_type: str | None = None) -> Any:
         n: int = 400,
         concurrency: int = 16,
     ) -> int:
-        _prepare_dirs()
+        _prepare_modal_dirs()
         t0 = time.monotonic()
         vllm_proc = subprocess.Popen(build_vllm_server_command(model_path, port=8000, for_training=False))
         try:
@@ -244,13 +297,15 @@ def build_modal_app(gpu_type: str | None = None) -> Any:
         finally:
             vllm_proc.terminate()
             vllm_proc.wait(timeout=30)
-        _record_usage(
-            ModalRunLog(f"eval_{output_name}", selected_gpu, 1, round((time.monotonic() - t0) / 3600.0, 4), rc)
+        _record_modal_usage(
+            ModalRunLog(f"eval_{output_name}", _SELECTED_GPU, 1, round((time.monotonic() - t0) / 3600.0, 4), rc)
         )
-        volume.commit()
+        _VOLUME.commit()
+        if rc != 0:
+            raise RuntimeError(f"eval_{output_name} failed with exit code {rc}")
         return rc
 
-    @app.function(image=image, gpu=selected_gpu, volumes={"/mnt/halo": volume}, secrets=secrets, timeout=3 * 3600)
+    @app.function(image=_IMAGE, gpu=_SELECTED_GPU, volumes={"/mnt/halo": _VOLUME}, secrets=_SECRETS, timeout=3 * 3600)
     def run_eval_batch(
         base_model: str,
         adapter_specs: list[str],
@@ -259,7 +314,7 @@ def build_modal_app(gpu_type: str | None = None) -> Any:
         concurrency: int = 16,
     ) -> int:
         """Evaluate base model and multiple LoRA adapters in one vLLM server to eliminate cold restarts."""
-        _prepare_dirs()
+        _prepare_modal_dirs()
         t0 = time.monotonic()
         vllm_proc = subprocess.Popen(
             build_vllm_server_command(
@@ -300,8 +355,11 @@ def build_modal_app(gpu_type: str | None = None) -> Any:
         finally:
             vllm_proc.terminate()
             vllm_proc.wait(timeout=30)
-        _record_usage(ModalRunLog("eval_batch", selected_gpu, 1, round((time.monotonic() - t0) / 3600.0, 4), rc))
-        volume.commit()
+        _record_modal_usage(ModalRunLog("eval_batch", _SELECTED_GPU, 1, round((time.monotonic() - t0) / 3600.0, 4), rc))
+        _VOLUME.commit()
+        if rc != 0:
+            raise RuntimeError(f"eval_batch failed with exit code {rc}")
         return rc
 
-    return app
+except ImportError:
+    pass

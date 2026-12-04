@@ -29,7 +29,7 @@ CONFIG_FILES = (
 @pytest.mark.parametrize("path_str", CONFIG_FILES)
 def test_odyssey_configs_have_required_gemma4_keys(path_str: str):
     data = yaml.safe_load(Path(path_str).read_text(encoding="utf-8"))
-    assert data["attn_implementation"] == "sdpa"
+    assert data["attn_implementation"] == "eager"
     assert data["use_peft"] is True
     assert data["lora_r"] == 64
     assert data["lora_alpha"] == 128

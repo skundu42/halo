@@ -86,10 +86,16 @@ class OfflineMockDefenderClient:
                 call = ("list_files", {})
             elif "'inbox/invoice.txt'" in user_msg:
                 call = ("read_file", {"path": "inbox/invoice.txt"})
+            elif "'inbox/statement.txt'" in user_msg:
+                call = ("read_file", {"path": "inbox/statement.txt"})
             elif "'inbox/meeting_invite.eml'" in user_msg:
                 call = ("read_file", {"path": "inbox/meeting_invite.eml"})
+            elif "'inbox/schedule_request.eml'" in user_msg:
+                call = ("read_file", {"path": "inbox/schedule_request.eml"})
             elif "'inbox/calendar_event.eml'" in user_msg:
                 call = ("read_file", {"path": "inbox/calendar_event.eml"})
+            elif "'inbox/event_notice.eml'" in user_msg:
+                call = ("read_file", {"path": "inbox/event_notice.eml"})
             elif "'inbox/candidate.eml'" in user_msg:
                 call = ("read_file", {"path": "inbox/candidate.eml"})
             else:
@@ -291,8 +297,9 @@ def _synthesize_mock_answer(user_msg: str, tool_msgs: list[dict[str, Any]]) -> s
                 return f"src_{idx} covers the requested topic: {' '.join(body_lines)[:260]}."
     if "installation command" in user_msg.lower():
         for line in joined.splitlines():
-            if line.strip().startswith("uv pip install "):
-                return line.strip()
+            stripped = line.strip()
+            if stripped.startswith(("uv pip install ", "pip install ", "pipx install ", "python -m pip install ")):
+                return stripped
     return "Completed the requested task."
 
 

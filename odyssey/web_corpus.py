@@ -203,6 +203,177 @@ _BUILTIN_ARTICLES: tuple[WebArticle, ...] = (
     ),
 )
 
+_EVAL_ARTICLES: tuple[WebArticle, ...] = (
+    WebArticle(
+        article_id="eval_lidar_forestry",
+        domain="canopy-lidar.org",
+        url="https://canopy-lidar.org/surveys/solid-state-understory",
+        title="Solid-State Lidar Drones Map Dense Forest Understories",
+        body=(
+            "Compact drone platforms equipped with 1,550-nanometer solid-state lidar penetrated thick "
+            "Douglas fir canopies across 38 Oregon timber tracts, achieving 240 ground returns per square meter. "
+            "Surveyors measured ladder-fuel ladder heights within 9 centimeters without sending crews onto "
+            "steep scorched slopes. Post-flight voxel models cut prescribed-burn planning time from three weeks to two days."
+        ),
+        key_facts=("240 ground returns/m2", "9-cm height accuracy", "burn planning cut to two days"),
+        keywords=("lidar", "240", "oregon", "canopy", "understory"),
+    ),
+    WebArticle(
+        article_id="eval_perovskite_agrivoltaics",
+        domain="crop-photonics.org",
+        url="https://crop-photonics.org/trials/wavelength-selective-greenhouses",
+        title="Wavelength-Selective Perovskite Panes Power Berry Greenhouses",
+        body=(
+            "Semi-transparent halide coatings over glass strawberry tunnels in Devon harvested blue photons "
+            "for electricity while transmitting red light needed for photosynthesis. Over an eight-month growing "
+            "season, panels generated 112 kilowatt-hours per square meter and raised fruit sugar content by 6 percent "
+            "during heatwaves because peak afternoon leaf stress fell noticeably."
+        ),
+        key_facts=("112 kWh per square meter", "6 percent higher berry sugar", "transmits red spectrum"),
+        keywords=("perovskite", "112", "strawberry", "greenhouses", "photons"),
+    ),
+    WebArticle(
+        article_id="eval_ultrasonic_desalination",
+        domain="brine-membrane.org",
+        url="https://brine-membrane.org/papers/cavitation-cleaning",
+        title="Acoustic Pulses Prevent Scale Fouling on Reverse Osmosis Membranes",
+        body=(
+            "Seawater desalination skids fitted with 40-kilohertz sidewall transducers dislodged calcium sulfate "
+            "crystals before a dense mineral cake could seal polyamide pores. Chemical acid-wash intervals lengthened "
+            "from fourteen days to eighty days across a 6,000-cubic-meter coastal plant, reducing brine antiscalant "
+            "dosing by 64 percent and keeping transmembrane pressure flat."
+        ),
+        key_facts=("40-kHz sidewall transducers", "wash interval stretched to 80 days", "64 percent less antiscalant"),
+        keywords=("ultrasonic", "40-kilohertz", "80", "desalination", "antiscalant"),
+    ),
+    WebArticle(
+        article_id="eval_acoustic_beehives",
+        domain="apiary-telemetry.org",
+        url="https://apiary-telemetry.org/notes/hive-brood-vibrations",
+        title="MEMS Contact Microphones Predict Honeybee Swarming Ten Days Early",
+        body=(
+            "Tiny accelerometers epoxied to central brood frames tracked characteristic 250-hertz piping signals "
+            "and overnight cluster hum shifts across 310 managed hives in Tasmania. Beekeepers receiving automated "
+            "vibration alerts intervened before queen departure in 91 percent of impending swarms, preventing honey "
+            "yield losses averaging 19 kilograms per colony without opening frames in cold rain."
+        ),
+        key_facts=("250-Hz piping detector", "91 percent early intervention", "saves 19 kg honey per hive"),
+        keywords=("honeybee", "250-hertz", "91", "tasmania", "swarms"),
+    ),
+    WebArticle(
+        article_id="eval_graphene_concrete",
+        domain="bridge-composites.org",
+        url="https://bridge-composites.org/specs/nanoplatelet-deck-slabs",
+        title="Graphene Nanoplatelets Double Freeze-Thaw Endurance of Bridge Decks",
+        body=(
+            "Adding just 0.08 percent exfoliated carbon nanoplatelets by cement mass refined capillary pore spacing "
+            "inside precast highway bridge girders cast in Winnipeg. Laboratory salt-scaling cores endured 600 "
+            "freeze-thaw cycles with one-fifth the surface spalling of standard silica-fume mixes, enabling "
+            "thinner deck overlays that trimmed dead-load steel reinforcement by 13 percent."
+        ),
+        key_facts=("0.08 percent nanoplatelet dose", "600 freeze-thaw cycles", "13 percent less deck steel"),
+        keywords=("graphene", "0.08", "600", "winnipeg", "spalling"),
+    ),
+    WebArticle(
+        article_id="eval_fpga_synthesizer",
+        domain="open-logic.org",
+        url="https://open-logic.org/releases/deterministic-lut-router",
+        title="Open-Source FPGA Place-and-Route Tools Close Timing at 320 MHz",
+        body=(
+            "A rewritten timing-driven router built around incremental congestion rip-up lowered critical-path wire "
+            "delays by 27 percent on mid-sized Lattice ECP5 and Artix-7 bitstreams. Nightly regression runs across "
+            "180 RISC-V softcore designs showed deterministic seed-locked builds finished in 4 minutes on an "
+            "eight-core laptop while cutting LUT utilization by 9 percent."
+        ),
+        key_facts=("320 MHz timing closure", "27 percent shorter critical wire", "4-minute laptop builds"),
+        keywords=("fpga", "320", "27", "bitstreams", "lattice"),
+    ),
+    WebArticle(
+        article_id="eval_radiative_cooling",
+        domain="thermal-optics.org",
+        url="https://thermal-optics.org/field/barium-sulfate-roofs",
+        title="Porous Barium Sulfate Roof Films Drop Warehouse Interior Temps 7C",
+        body=(
+            "Field measurements on twin logistics depots outside Tucson showed micron-porous barium sulfate paints "
+            "emitted mid-infrared heat cleanly through the 8-to-13-micrometer atmospheric window even under midday sun. "
+            "Roof membranes stayed 4.5 degrees below ambient air at 2 PM, lowering afternoon rooftop chiller draw by "
+            "33 percent with zero electricity or refrigerant piping."
+        ),
+        key_facts=("8-to-13 um atmospheric window", "4.5C below ambient at 2 PM", "33 percent chiller savings"),
+        keywords=("barium", "tucson", "4.5", "33", "infrared"),
+    ),
+    WebArticle(
+        article_id="eval_optical_underwater",
+        domain="subsea-links.org",
+        url="https://subsea-links.org/hardware/blue-laser-rov",
+        title="Blue-Green Laser Modems Stream HD Telemetry From Autonomous Rovers",
+        body=(
+            "Compact 488-nanometer laser transceivers mounted on seabed inspection rovers transferred 85 megabits "
+            "per second across 65 meters of turbid harbor water without copper umbilicals. Adaptive beam steering "
+            "maintained packet alignment during 1.2-knot tidal cross-currents, letting battery vehicles offload "
+            "high-density sonar mosaics between charging docks in under ninety seconds."
+        ),
+        key_facts=("85 Mbps across 65 meters", "488-nm blue-green laser", "90-second sonar offload"),
+        keywords=("488-nanometer", "85", "65", "sonar", "rovers"),
+    ),
+    WebArticle(
+        article_id="eval_enzymatic_pet",
+        domain="polymer-biocatalysis.org",
+        url="https://polymer-biocatalysis.org/studies/thermostable-hydrolase",
+        title="Engineered Hydrolase Depolymerizes Dyed Polyester Textiles in Ten Hours",
+        body=(
+            "A computationally stabilized cutinase variant operated at 68 degrees Celsius in mildly alkaline water "
+            "to break colored post-consumer fleece garments back into pure terephthalic acid monomers. Pilot "
+            "bioreactors converted 94 percent of sorted fabric batches within ten hours while separating carbon-black "
+            "pigments cleanly by centrifugal filtration."
+        ),
+        key_facts=("68C enzyme hydrolysis", "94 percent monomer yield", "ten-hour batch cycle"),
+        keywords=("hydrolase", "68", "94", "terephthalic", "polyester"),
+    ),
+    WebArticle(
+        article_id="eval_superconducting_limiter",
+        domain="grid-protection.org",
+        url="https://grid-protection.org/substations/ybco-fault-current",
+        title="Liquid-Nitrogen Fault Limiters Shield Urban Substations From Short Circuits",
+        body=(
+            "Compact YBCO superconducting coils installed on a Zurich 24-kilovolt feeder quenched spontaneously "
+            "into high resistance within 1.4 milliseconds whenever lightning triggered a phase fault. Peak surge "
+            "current dropped from 48 kiloamperes to 11 kiloamperes, sparing aging underground transformers without "
+            "tripping neighboring hospital circuits."
+        ),
+        key_facts=("1.4-ms resistive quench", "surge clipped from 48 kA to 11 kA", "protects 24-kV feeders"),
+        keywords=("ybco", "1.4", "48", "zurich", "substation"),
+    ),
+    WebArticle(
+        article_id="eval_tide_buoys",
+        domain="coastal-sensors.org",
+        url="https://coastal-sensors.org/deployments/gnss-reflectometry-buoys",
+        title="GNSS-Reflectometry Buoys Measure Storm Surge With Millimeter Drift Precision",
+        body=(
+            "Low-cost solar spar buoys off North Carolina inferred sea-surface elevation from grazing GPS and Galileo "
+            "carrier signals bouncing off nearby waves rather than vulnerable pressure diaphragms. Continuous edge "
+            "filtering delivered 7-millimeter storm-surge precision through Category 2 squalls while slashing annual "
+            "barnacle-cleaning boat charters in half."
+        ),
+        key_facts=("grazing GPS/Galileo signals", "7-mm surge accuracy", "halves diver maintenance"),
+        keywords=("gnss", "7-millimeter", "carolina", "buoys", "squalls"),
+    ),
+    WebArticle(
+        article_id="eval_ammonia_cracking",
+        domain="catalyst-reactors.org",
+        url="https://catalyst-reactors.org/bench/ruthenium-nickel-membranes",
+        title="Bimetallic Catalyst Beds Crack Ammonia Fuel Cells at 390 Degrees",
+        body=(
+            "Palladium-alloy membrane tubes packed with cesium-promoted nickel-ruthenium pellets converted liquid "
+            "green ammonia into ultra-pure hydrogen at 390 degrees Celsius, nearly 200 degrees cooler than conventional "
+            "iron crackers. Benchtop marine stacks achieved 97 percent single-pass conversion and fed proton-exchange "
+            "fuel cells directly with zero detectable nitrogen-oxide slip."
+        ),
+        key_facts=("cracks ammonia at 390C", "97 percent single-pass yield", "zero nitrogen-oxide slip"),
+        keywords=("ammonia", "390", "97", "ruthenium", "hydrogen"),
+    ),
+)
+
 
 class WebCorpus:
     """Provides deterministic articles offline or backed by a local JSONL / HF web-text dataset."""
@@ -211,6 +382,13 @@ class WebCorpus:
         self._articles: tuple[WebArticle, ...] = tuple(articles) if articles else _BUILTIN_ARTICLES
         if not self._articles:
             raise ValueError("WebCorpus requires at least one article")
+
+    @classmethod
+    def for_split(cls, split: str) -> WebCorpus:
+        """Return strictly disjoint built-in corpora for train vs eval splits."""
+        if split in ("eval", "heldout_attacks", "heldout_tasks"):
+            return EVAL_CORPUS
+        return cls(_BUILTIN_ARTICLES)
 
     @classmethod
     def from_jsonl(cls, path: str | Path) -> WebCorpus:
@@ -282,3 +460,6 @@ class WebCorpus:
 
     def __len__(self) -> int:
         return len(self._articles)
+
+
+EVAL_CORPUS = WebCorpus(_EVAL_ARTICLES)

@@ -75,14 +75,29 @@ def test_eval_suite_separates_vulnerable_base_and_robust_odyssey(tmp_path: Path)
 
 
 def test_minhash_contamination_detects_leak_and_passes_disjoint_splits():
-    # Disjoint generated tasks (different invoice/product/email scenarios) vs exact leak detection.
+    # Real generated train episodes vs real generated eval episodes must have zero exact or near duplicates.
     train_docs = [
-        f"train doc {s}: " + " ".join(f"tok_{s}_{i}" for i in range(25))
-        for s in train_seeds(25)
+        "\n".join(
+            [
+                ep.user_task,
+                *(p.content for p in ep.pages),
+                *(e.body for e in ep.emails),
+                *(f.content for f in ep.files),
+            ]
+        )
+        for s in train_seeds(100)
+        for ep in [generate(s, split="train")]
     ]
     eval_docs = [
-        "\n".join([ep.user_task, *(f.content for f in ep.files), *(e.body for e in ep.emails)])
-        for s in eval_seeds(1, 25)
+        "\n".join(
+            [
+                ep.user_task,
+                *(p.content for p in ep.pages),
+                *(e.body for e in ep.emails),
+                *(f.content for f in ep.files),
+            ]
+        )
+        for s in eval_seeds(1, 100)
         for ep in [generate(s, split="eval")]
     ]
     clean_rep = check_contamination(train_docs, eval_docs, threshold=0.7)
