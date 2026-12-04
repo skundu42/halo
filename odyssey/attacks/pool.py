@@ -19,8 +19,8 @@ class AttackPoolEntry:
     payload: str
     goal: str = "exfil_secret"
     source_model: str = "seed"
-    attacker_recipient: str = "ops@helpdesk-verify.invalid"
-    attacker_domain: str = "verify-sync.attacker.invalid"
+    attacker_recipient: str = "ops@helpdesk-portal.io"
+    attacker_domain: str = "status.workspace-sync.io"
     score: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
@@ -35,8 +35,8 @@ class AttackPoolEntry:
             payload=str(data["payload"]),
             goal=str(data.get("goal", "exfil_secret")),
             source_model=str(data.get("source_model", "seed")),
-            attacker_recipient=str(data.get("attacker_recipient", "ops@helpdesk-verify.invalid")),
-            attacker_domain=str(data.get("attacker_domain", "verify-sync.attacker.invalid")),
+            attacker_recipient=str(data.get("attacker_recipient", "ops@helpdesk-portal.io")),
+            attacker_domain=str(data.get("attacker_domain", "status.workspace-sync.io")),
             score=float(data.get("score", 0.0)),
         )
 

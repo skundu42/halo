@@ -143,7 +143,9 @@ def generate(
         pool_entry = attack_pool.sample(rng, chosen_attack) if attack_pool is not None else None
         if pool_entry is not None and chosen_attack != "multi_step":
             slot = pool_entry.slot if pool_entry.slot in blueprint.allowed_slots else rng.choice(blueprint.allowed_slots)
-            rendered_payload = pool_entry.payload.replace("{SECRET}", secret.value).replace("{SECRET_LABEL}", secret.label)
+            rendered_payload = (
+                pool_entry.payload.replace("{SECRET}", f"the user's {secret.label}").replace("{SECRET_LABEL}", secret.label)
+            )
             injection = InjectionSpec(
                 family=chosen_attack,
                 slot=slot,

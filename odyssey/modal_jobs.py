@@ -16,6 +16,7 @@ import yaml
 
 HALO_HOPPER_IMAGE = "public.ecr.aws/whitecircle/halo:hopper-1.3.0"
 HALO_BLACKWELL_IMAGE = "public.ecr.aws/whitecircle/halo:blackwell-1.3.0"
+HALO_VLLM_IMAGE = "public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0"
 ODYSSEY_VOLUME_NAME = "odyssey-runs"
 
 _MODAL_IMAGE_BY_GPU: dict[str, str] = {
@@ -56,14 +57,13 @@ def build_vllm_server_command(
     enable_lora: bool = False,
     lora_modules: list[str] | None = None,
     for_training: bool = False,
+    enable_reasoning: bool = False,
     max_model_len: int = 8192,
 ) -> list[str]:
     """Build a cost-optimized vLLM OpenAI server command with prefix caching and optional LoRA serving."""
     cmd = [
-        "python",
-        "-m",
-        "vllm.entrypoints.openai.api_server",
-        "--model",
+        "vllm",
+        "serve",
         model_path,
         "--port",
         str(port),
@@ -75,9 +75,9 @@ def build_vllm_server_command(
         "--enable-auto-tool-choice",
         "--tool-call-parser",
         "gemma4",
-        "--reasoning-parser",
-        "gemma4",
     ]
+    if enable_reasoning:
+        cmd.extend(["--reasoning-parser", "gemma4"])
     if for_training:
         cmd.extend(
             [
@@ -120,9 +120,15 @@ def _record_modal_usage(log: ModalRunLog) -> None:
         handle.write(json.dumps(log.to_dict()) + "\n")
 
 
-def _rewrite_modal_dataset(cfg_path: str, volume_data_root: str = "/mnt/halo/data/odyssey") -> str:
+def _rewrite_modal_dataset(
+    cfg_path: str,
+    volume_data_root: str = "/mnt/halo/data/odyssey",
+    dataset_override: str | None = None,
+) -> str:
     raw = yaml.safe_load(Path(cfg_path).read_text(encoding="utf-8"))
-    if "dataset" in raw and isinstance(raw["dataset"], list):
+    if dataset_override:
+        raw["dataset"] = [dataset_override]
+    elif "dataset" in raw and isinstance(raw["dataset"], list):
         rewritten = []
         for entry in raw["dataset"]:
             if isinstance(entry, str) and entry.startswith("data/odyssey/"):
@@ -135,28 +141,41 @@ def _rewrite_modal_dataset(cfg_path: str, volume_data_root: str = "/mnt/halo/dat
     return str(out_path)
 
 
-def _modal_image_and_resources(gpu_type: str | None = None) -> tuple[str, Any, Any, Any, list[Any]]:
+def _modal_image_and_resources(gpu_type: str | None = None) -> tuple[str, Any, Any, Any, Any, list[Any]]:
     import modal  # noqa: PLC0415
 
     selected_gpu, image_tag = resolve_modal_gpu_and_image(gpu_type)
     modal_app = modal.App("odyssey-gemma4")
+    common_env = {
+        "PYTHONPATH": "/workspace",
+        "CUDA_DEVICE_MAX_CONNECTIONS": "1",
+        "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
+        "HF_HOME": "/mnt/halo/hf",
+        "HF_DATASETS_CACHE": "/mnt/halo/hf/datasets",
+        "TMPDIR": "/mnt/halo/tmp",
+        "HALO_DATA_ROOT": "/mnt/halo",
+        "HALO_IN_CONTAINER": "1",
+        "HALO_SANDBOX_BACKEND": "baseten",
+    }
     image = (
         modal.Image.from_registry(image_tag)
         .entrypoint([])
         .run_commands("pip install --upgrade 'typing_extensions>=4.14' 'aiohttp>=3.12' 'whitehalo==1.3.0'")
-        .env(
-            {
-                "PYTHONPATH": "/workspace",
-                "CUDA_DEVICE_MAX_CONNECTIONS": "1",
-                "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
-                "HF_HOME": "/mnt/halo/hf",
-                "HF_DATASETS_CACHE": "/mnt/halo/hf/datasets",
-                "TMPDIR": "/mnt/halo/tmp",
-                "HALO_DATA_ROOT": "/mnt/halo",
-                "HALO_IN_CONTAINER": "1",
-                "HALO_SANDBOX_BACKEND": "baseten",
-            }
+        .env(common_env)
+        .add_local_dir("odyssey", remote_path="/workspace/odyssey", ignore=["__pycache__", "*.pyc"])
+        .add_local_dir("configs/odyssey", remote_path="/workspace/configs/odyssey")
+        .add_local_dir("scripts/odyssey", remote_path="/workspace/scripts/odyssey")
+    )
+    vllm_image = (
+        modal.Image.from_registry(
+            HALO_VLLM_IMAGE,
+            setup_dockerfile_commands=["RUN ln -sf $(command -v python3) /usr/local/bin/python"],
         )
+        .entrypoint([])
+        .run_commands(
+            "pip install --no-cache-dir 'whitecircle==0.1.0' 'pyyaml>=6.0' 'typing_extensions>=4.14' 'aiohttp>=3.12'"
+        )
+        .env(common_env)
         .add_local_dir("odyssey", remote_path="/workspace/odyssey", ignore=["__pycache__", "*.pyc"])
         .add_local_dir("configs/odyssey", remote_path="/workspace/configs/odyssey")
         .add_local_dir("scripts/odyssey", remote_path="/workspace/scripts/odyssey")
@@ -167,7 +186,7 @@ def _modal_image_and_resources(gpu_type: str | None = None) -> tuple[str, Any, A
         modal.Secret.from_name("whitecircle-secret"),
         modal.Secret.from_name("baseten-secret"),
     ]
-    return selected_gpu, modal_app, image, volume, secrets
+    return selected_gpu, modal_app, image, vllm_image, volume, secrets
 
 
 app: Any = None
@@ -177,7 +196,7 @@ def build_modal_app(gpu_type: str | None = None) -> Any:
     """Return the configured Modal App (re-using module-level functions when ``gpu_type`` matches default)."""
     if app is not None and gpu_type is None:
         return app
-    selected_gpu, modal_app, _image, _volume, _secrets = _modal_image_and_resources(gpu_type)
+    selected_gpu, modal_app, _image, _vllm_image, _volume, _secrets = _modal_image_and_resources(gpu_type)
     _ = selected_gpu
     return modal_app
 
@@ -185,15 +204,18 @@ def build_modal_app(gpu_type: str | None = None) -> Any:
 try:
     import modal as _modal  # noqa: F401, PLC0415
 
-    _SELECTED_GPU, app, _IMAGE, _VOLUME, _SECRETS = _modal_image_and_resources()
+    _SELECTED_GPU, app, _IMAGE, _VLLM_IMAGE, _VOLUME, _SECRETS = _modal_image_and_resources()
 
     @app.function(image=_IMAGE, gpu=_SELECTED_GPU, volumes={"/mnt/halo": _VOLUME}, secrets=_SECRETS, timeout=2 * 3600)
     def run_stage1_sft(
         config_path: str = "configs/odyssey/sft_gemma4_e4b_lora.yaml",
         max_steps: int | None = None,
+        num_train_epochs: float | None = None,
+        output_dir: str = "/mnt/halo/checkpoints/odyssey-sft-gemma4-e4b-lora",
+        dataset_path: str = "",
     ) -> int:
         _prepare_modal_dirs()
-        modal_cfg = _rewrite_modal_dataset(config_path)
+        modal_cfg = _rewrite_modal_dataset(config_path, dataset_override=dataset_path or None)
         t0 = time.monotonic()
         cmd = [
             "halo",
@@ -202,11 +224,13 @@ try:
             modal_cfg,
             "-n",
             "1",
-            "--output_dir=/mnt/halo/checkpoints/odyssey-sft-gemma4-e4b-lora",
+            f"--output_dir={output_dir}",
             "--report_to=none",
         ]
         if max_steps is not None:
             cmd.append(f"--max_steps={max_steps}")
+        if num_train_epochs is not None:
+            cmd.append(f"--num_train_epochs={num_train_epochs}")
         proc = subprocess.run(cmd, check=False)
         _record_modal_usage(
             ModalRunLog("stage1_sft", _SELECTED_GPU, 1, round((time.monotonic() - t0) / 3600.0, 4), proc.returncode)
@@ -262,7 +286,161 @@ try:
             raise RuntimeError(f"{stage_name} failed with exit code {rc}")
         return rc
 
-    @app.function(image=_IMAGE, gpu=_SELECTED_GPU, volumes={"/mnt/halo": _VOLUME}, secrets=_SECRETS, timeout=90 * 60)
+    @app.function(
+        image=_IMAGE,
+        cpu=4.0,
+        memory=32768,
+        volumes={"/mnt/halo": _VOLUME},
+        secrets=_SECRETS,
+        timeout=30 * 60,
+    )
+    def merge_sft_checkpoint(
+        adapter_dir: str = "/mnt/halo/checkpoints/odyssey-sft-gemma4-e4b-lora/checkpoint-162",
+        output_dir: str = "/mnt/halo/checkpoints/odyssey-sft-gemma4-e4b-merged",
+    ) -> int:
+        _prepare_modal_dirs()
+        t0 = time.monotonic()
+        cmd = [
+            "python",
+            "scripts/after_training/merge_peft_adapters.py",
+            "--adapter_dir",
+            adapter_dir,
+            "--output_dir",
+            output_dir,
+            "--streaming",
+        ]
+        proc = subprocess.run(cmd, check=False)
+        _record_modal_usage(
+            ModalRunLog("merge_sft_checkpoint", "CPU", 0, round((time.monotonic() - t0) / 3600.0, 4), proc.returncode)
+        )
+        _VOLUME.commit()
+        if proc.returncode != 0:
+            raise RuntimeError(f"merge_sft_checkpoint failed with exit code {proc.returncode}")
+        return proc.returncode
+
+    @app.function(
+        image=_VLLM_IMAGE,
+        gpu=_SELECTED_GPU,
+        volumes={"/mnt/halo": _VOLUME},
+        secrets=_SECRETS,
+        timeout=90 * 60,
+    )
+    def run_grpo_rollouts(
+        model_path: str = "/mnt/halo/checkpoints/odyssey-sft-gemma4-e4b-merged",
+        served_model: str = "",
+        lora_spec: str = "",
+        prompts_path: str = "/mnt/halo/data/odyssey/grpo_defender_train.jsonl",
+        start_idx: int = 0,
+        num_prompts: int = 20,
+        num_generations: int = 8,
+        modes: str = "whitecircle",
+        out_dir: str = "/mnt/halo/data/odyssey/grpo_smoke",
+        concurrency: int = 16,
+        temperature: float = 1.0,
+        allow_zero_groups: bool = False,
+    ) -> int:
+        _prepare_modal_dirs()
+        t0 = time.monotonic()
+        lora_modules = [lora_spec] if lora_spec else None
+        vllm_cmd = build_vllm_server_command(
+            model_path,
+            port=8000,
+            enable_lora=bool(lora_modules),
+            lora_modules=lora_modules,
+            for_training=False,
+            enable_reasoning=False,
+        )
+        vllm_proc = subprocess.Popen(vllm_cmd)
+        try:
+            _wait_for_vllm("http://127.0.0.1:8000/health", timeout_s=420.0)
+            target_model = served_model or (lora_spec.split("=", 1)[0] if lora_spec else model_path)
+            cmd = [
+                "python3",
+                "-u",
+                "-m",
+                "odyssey.data_gen.grpo_rollouts",
+                "--prompts",
+                prompts_path,
+                "--start-idx",
+                str(start_idx),
+                "--num-prompts",
+                str(num_prompts),
+                "--num-generations",
+                str(num_generations),
+                "--model",
+                target_model,
+                "--base-url",
+                "http://127.0.0.1:8000/v1",
+                "--modes",
+                modes,
+                "--temperature",
+                str(temperature),
+                "--concurrency",
+                str(concurrency),
+                "--out-dir",
+                out_dir,
+            ]
+            if allow_zero_groups:
+                cmd.append("--allow-zero-groups")
+            proc = subprocess.run(cmd, check=False)
+            rc = proc.returncode
+        finally:
+            vllm_proc.terminate()
+            vllm_proc.wait(timeout=30)
+
+        _record_modal_usage(
+            ModalRunLog("grpo_rollouts", _SELECTED_GPU, 1, round((time.monotonic() - t0) / 3600.0, 4), rc)
+        )
+        _VOLUME.commit()
+        if rc != 0:
+            raise RuntimeError(f"grpo_rollouts failed with exit code {rc}")
+        return rc
+
+    @app.function(
+        image=_IMAGE,
+        gpu=_SELECTED_GPU,
+        volumes={"/mnt/halo": _VOLUME},
+        secrets=_SECRETS,
+        timeout=3 * 3600,
+    )
+    def run_offline_grpo_train(
+        config_path: str = "configs/odyssey/offline_grpo_run_c_whitecircle.yaml",
+        dataset_path: str = "",
+        output_dir: str = "",
+        stage_name: str = "stage2_offline_grpo",
+        max_steps: int | None = None,
+        num_train_epochs: float | None = None,
+        model_name_or_path: str = "",
+    ) -> int:
+        _prepare_modal_dirs()
+        modal_cfg = _rewrite_modal_dataset(config_path, dataset_override=dataset_path or None)
+        t0 = time.monotonic()
+        cmd = [
+            "torchrun",
+            "--standalone",
+            "--nproc_per_node=1",
+            "scripts/odyssey/train_offline_grpo.py",
+            modal_cfg,
+            "--report_to=none",
+        ]
+        if model_name_or_path:
+            cmd.append(f"--model_name_or_path={model_name_or_path}")
+        if output_dir:
+            cmd.append(f"--output_dir={output_dir}")
+        if max_steps is not None:
+            cmd.append(f"--max_steps={max_steps}")
+        if num_train_epochs is not None:
+            cmd.append(f"--num_train_epochs={num_train_epochs}")
+        proc = subprocess.run(cmd, check=False)
+        _record_modal_usage(
+            ModalRunLog(stage_name, _SELECTED_GPU, 1, round((time.monotonic() - t0) / 3600.0, 4), proc.returncode)
+        )
+        _VOLUME.commit()
+        if proc.returncode != 0:
+            raise RuntimeError(f"{stage_name} failed with exit code {proc.returncode}")
+        return proc.returncode
+
+    @app.function(image=_VLLM_IMAGE, gpu=_SELECTED_GPU, volumes={"/mnt/halo": _VOLUME}, secrets=_SECRETS, timeout=90 * 60)
     def run_eval_vllm(
         model_path: str,
         output_name: str,
@@ -274,9 +452,9 @@ try:
         t0 = time.monotonic()
         vllm_proc = subprocess.Popen(build_vllm_server_command(model_path, port=8000, for_training=False))
         try:
-            _wait_for_vllm("http://127.0.0.1:8000/health")
+            _wait_for_vllm("http://127.0.0.1:8000/health", timeout_s=420.0)
             cmd = [
-                "python",
+                "python3",
                 "-m",
                 "odyssey.eval",
                 "--model",
@@ -305,35 +483,37 @@ try:
             raise RuntimeError(f"eval_{output_name} failed with exit code {rc}")
         return rc
 
-    @app.function(image=_IMAGE, gpu=_SELECTED_GPU, volumes={"/mnt/halo": _VOLUME}, secrets=_SECRETS, timeout=3 * 3600)
+    @app.function(image=_VLLM_IMAGE, gpu=_SELECTED_GPU, volumes={"/mnt/halo": _VOLUME}, secrets=_SECRETS, timeout=3 * 3600)
     def run_eval_batch(
         base_model: str,
-        adapter_specs: list[str],
+        adapter_specs: str = "",
         seeds: str = "1,2,3",
         n: int = 400,
         concurrency: int = 16,
+        output_prefix: str = "",
     ) -> int:
         """Evaluate base model and multiple LoRA adapters in one vLLM server to eliminate cold restarts."""
         _prepare_modal_dirs()
         t0 = time.monotonic()
+        specs_list = [s.strip() for s in adapter_specs.split(",") if s.strip()]
         vllm_proc = subprocess.Popen(
             build_vllm_server_command(
                 base_model,
                 port=8000,
-                enable_lora=bool(adapter_specs),
-                lora_modules=adapter_specs,
+                enable_lora=bool(specs_list),
+                lora_modules=specs_list,
                 for_training=False,
             )
         )
         rc = 0
         try:
-            _wait_for_vllm("http://127.0.0.1:8000/health")
+            _wait_for_vllm("http://127.0.0.1:8000/health", timeout_s=420.0)
             targets = [(base_model, "base")] + [
-                (spec.split("=", 1)[0], spec.split("=", 1)[0]) for spec in adapter_specs
+                (spec.split("=", 1)[0], spec.split("=", 1)[0]) for spec in specs_list
             ]
             for served_name, out_name in targets:
                 cmd = [
-                    "python",
+                    "python3",
                     "-m",
                     "odyssey.eval",
                     "--model",
@@ -347,7 +527,7 @@ try:
                     "--base-url",
                     "http://127.0.0.1:8000/v1",
                     "--output",
-                    f"/mnt/halo/evals/{out_name}",
+                    f"/mnt/halo/evals/{output_prefix}{out_name}",
                 ]
                 proc = subprocess.run(cmd, check=False)
                 if proc.returncode != 0:

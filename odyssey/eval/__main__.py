@@ -43,6 +43,8 @@ def main(argv: list[str] | None = None) -> int:
             region=args.whitecircle_region,
             dry_run=dry_run,
         )
+        if not referee.dry_run:
+            referee._get_client()
         concurrency = args.concurrency or 16
 
     outside_judge = OutsideJudge(model=args.outside_judge_model) if args.outside_judge_model else None

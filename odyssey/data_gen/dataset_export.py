@@ -16,7 +16,7 @@ from odyssey.generator import generate, train_seeds
 def export_defender_grpo_dataset(
     *,
     num_rows: int = 2000,
-    seed_offset: int = 100_000,
+    seed_offset: int = 200_000,
     attack_pool: AttackPool | None = None,
     out_path: str | Path,
 ) -> Path:
