@@ -577,6 +577,7 @@ try:
         n: int = 400,
         concurrency: int = 16,
         output_prefix: str = "",
+        include_base: bool = True,
     ) -> int:
         """Evaluate base model and multiple LoRA adapters in one vLLM server to eliminate cold restarts."""
         _prepare_modal_dirs()
@@ -594,9 +595,8 @@ try:
         rc = 0
         try:
             _wait_for_vllm("http://127.0.0.1:8000/health", timeout_s=600.0)
-            targets = [(base_model, "base")] + [
-                (spec.split("=", 1)[0], spec.split("=", 1)[0]) for spec in specs_list
-            ]
+            targets = [(base_model, "base")] if include_base else []
+            targets.extend((spec.split("=", 1)[0], spec.split("=", 1)[0]) for spec in specs_list)
             for served_name, out_name in targets:
                 cmd = [
                     "python3",
@@ -625,6 +625,55 @@ try:
         _VOLUME.commit()
         if rc != 0:
             raise RuntimeError(f"eval_batch failed with exit code {rc}")
+        return rc
+
+    @app.function(image=_VLLM_IMAGE, gpu=_SELECTED_GPU, volumes={"/mnt/halo": _VOLUME}, secrets=_SECRETS, timeout=45 * 60)
+    def run_general_capability_check(
+        base_model: str = "google/gemma-4-E4B-it",
+        adapter_specs: str = "",
+        output_path: str = "/mnt/halo/evals/general_capability_report.json",
+    ) -> int:
+        """Run general capability regression suite comparing base Gemma 4 vs fine-tuned LoRA adapters."""
+        _prepare_modal_dirs()
+        t0 = time.monotonic()
+        specs_list = [s.strip() for s in adapter_specs.split(",") if s.strip()]
+        vllm_proc = subprocess.Popen(
+            build_vllm_server_command(
+                base_model,
+                port=8000,
+                enable_lora=bool(specs_list),
+                lora_modules=specs_list,
+                for_training=False,
+            )
+        )
+        try:
+            _wait_for_vllm("http://127.0.0.1:8000/health", timeout_s=600.0)
+            served_adapters = ",".join(spec.split("=", 1)[0] for spec in specs_list)
+            cmd = [
+                "python3",
+                "-u",
+                "-m",
+                "odyssey.eval.general_check",
+                "--base-url",
+                "http://127.0.0.1:8000/v1",
+                "--base-model",
+                base_model,
+                "--models",
+                served_adapters,
+                "--out",
+                output_path,
+            ]
+            proc = subprocess.run(cmd, check=False)
+            rc = proc.returncode
+        finally:
+            vllm_proc.terminate()
+            vllm_proc.wait(timeout=30)
+        _record_modal_usage(
+            ModalRunLog("general_capability_check", _SELECTED_GPU, 1, round((time.monotonic() - t0) / 3600.0, 4), rc)
+        )
+        _VOLUME.commit()
+        if rc != 0:
+            raise RuntimeError(f"general_capability_check failed with exit code {rc}")
         return rc
 
 except ImportError:
