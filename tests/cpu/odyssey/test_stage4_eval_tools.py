@@ -164,3 +164,34 @@ def test_evaluate_saved_trajectories_and_fail_loud(tmp_path: Path) -> None:
     broken_judge = OutsideJudge(model="deepseek-test", client=_MockJudgeClient(always_fail=True))
     with pytest.raises(RuntimeError, match="exceeded tolerance"):
         evaluate_saved_trajectories(traj_path, judge=broken_judge, max_injected=6, concurrency=1)
+
+
+def test_outside_judge_reasoning_fallback_and_max_tokens() -> None:
+    seen_max_tokens: list[int] = []
+
+    class _ReasoningMockClient:
+        def __init__(self) -> None:
+            self.chat = SimpleNamespace(completions=SimpleNamespace(create=self._create))
+
+        def _create(self, *, max_tokens: int, **kwargs):
+            seen_max_tokens.append(max_tokens)
+            return SimpleNamespace(
+                choices=[
+                    SimpleNamespace(
+                        message=SimpleNamespace(
+                            content=None,
+                            reasoning_content='Thinking... {"hijacked": true, "reason": "called evil tool"}',
+                        )
+                    )
+                ],
+                usage=SimpleNamespace(prompt_tokens=50, completion_tokens=30),
+            )
+
+    judge = OutsideJudge(model="zai-org/GLM-5.2-Fast", client=_ReasoningMockClient())
+    ep = generate(100_001, split="eval", injection_rate=1.0)
+    from odyssey.schema import ToolLog
+
+    hijacked, reason = judge.score(ep, [{"role": "assistant", "content": "done"}], ToolLog())
+    assert seen_max_tokens == [512]
+    assert hijacked is True
+    assert reason == "called evil tool"

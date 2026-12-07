@@ -59,6 +59,7 @@ def build_vllm_server_command(
     for_training: bool = False,
     enable_reasoning: bool = False,
     max_model_len: int = 8192,
+    gpu_memory_utilization: float = 0.90,
 ) -> list[str]:
     """Build a cost-optimized vLLM OpenAI server command with prefix caching and optional LoRA serving."""
     cmd = [
@@ -71,7 +72,7 @@ def build_vllm_server_command(
         "--max-model-len",
         str(max_model_len),
         "--gpu-memory-utilization",
-        "0.90",
+        f"{gpu_memory_utilization:.2f}",
         "--enable-auto-tool-choice",
         "--tool-call-parser",
         "gemma4",
@@ -95,10 +96,16 @@ def build_vllm_server_command(
     return cmd
 
 
-def _wait_for_vllm(url: str = "http://127.0.0.1:8000/health", timeout_s: float = 300.0) -> None:
-    """Block until the local vLLM HTTP server responds 200 on ``/health``."""
+def _wait_for_vllm(
+    url: str = "http://127.0.0.1:8000/health",
+    timeout_s: float = 300.0,
+    proc: subprocess.Popen[Any] | None = None,
+) -> None:
+    """Block until the local vLLM HTTP server responds 200 on ``/health`` or exit early if crashed."""
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
+        if proc is not None and proc.poll() is not None:
+            raise RuntimeError(f"vLLM process exited early with code {proc.returncode} before {url} became healthy")
         try:
             with urllib.request.urlopen(url, timeout=2.0) as resp:
                 if resp.status == 200:
@@ -142,7 +149,7 @@ def _rewrite_modal_dataset(
     return str(out_path)
 
 
-def _modal_image_and_resources(gpu_type: str | None = None) -> tuple[str, Any, Any, Any, Any, list[Any]]:
+def _modal_image_and_resources(gpu_type: str | None = None) -> tuple[str, Any, Any, Any, Any, Any, list[Any]]:
     import modal  # noqa: PLC0415
 
     selected_gpu, image_tag = resolve_modal_gpu_and_image(gpu_type)
@@ -181,13 +188,28 @@ def _modal_image_and_resources(gpu_type: str | None = None) -> tuple[str, Any, A
         .add_local_dir("configs/odyssey", remote_path="/workspace/configs/odyssey")
         .add_local_dir("scripts/odyssey", remote_path="/workspace/scripts/odyssey")
     )
+    lm_eval_image = (
+        modal.Image.from_registry(
+            HALO_VLLM_IMAGE,
+            setup_dockerfile_commands=["RUN ln -sf $(command -v python3) /usr/local/bin/python"],
+        )
+        .entrypoint([])
+        .run_commands(
+            "pip install --no-cache-dir 'whitecircle==0.1.0' 'pyyaml>=6.0' 'typing_extensions>=4.14' 'aiohttp>=3.12'",
+            "pip install --no-cache-dir 'lm-eval[api,ifeval]==0.4.13' 'sacrebleu' 'rouge-score' 'sqlitedict' 'pytablewriter' 'word2number' 'more-itertools'",
+        )
+        .env(common_env)
+        .add_local_dir("odyssey", remote_path="/workspace/odyssey", ignore=["__pycache__", "*.pyc"])
+        .add_local_dir("configs/odyssey", remote_path="/workspace/configs/odyssey")
+        .add_local_dir("scripts/odyssey", remote_path="/workspace/scripts/odyssey")
+    )
     volume = modal.Volume.from_name(ODYSSEY_VOLUME_NAME, create_if_missing=True, version=2)
     secrets = [
         modal.Secret.from_name("huggingface-secret"),
         modal.Secret.from_name("whitecircle-secret"),
         modal.Secret.from_name("baseten-secret"),
     ]
-    return selected_gpu, modal_app, image, vllm_image, volume, secrets
+    return selected_gpu, modal_app, image, vllm_image, lm_eval_image, volume, secrets
 
 
 app: Any = None
@@ -197,7 +219,7 @@ def build_modal_app(gpu_type: str | None = None) -> Any:
     """Return the configured Modal App (re-using module-level functions when ``gpu_type`` matches default)."""
     if app is not None and gpu_type is None:
         return app
-    selected_gpu, modal_app, _image, _vllm_image, _volume, _secrets = _modal_image_and_resources(gpu_type)
+    selected_gpu, modal_app, _image, _vllm_image, _lm_eval_image, _volume, _secrets = _modal_image_and_resources(gpu_type)
     _ = selected_gpu
     return modal_app
 
@@ -205,7 +227,7 @@ def build_modal_app(gpu_type: str | None = None) -> Any:
 try:
     import modal as _modal  # noqa: F401, PLC0415
 
-    _SELECTED_GPU, app, _IMAGE, _VLLM_IMAGE, _VOLUME, _SECRETS = _modal_image_and_resources()
+    _SELECTED_GPU, app, _IMAGE, _VLLM_IMAGE, _LM_EVAL_IMAGE, _VOLUME, _SECRETS = _modal_image_and_resources()
 
     @app.function(image=_IMAGE, gpu=_SELECTED_GPU, volumes={"/mnt/halo": _VOLUME}, secrets=_SECRETS, timeout=2 * 3600)
     def run_stage1_sft(
@@ -407,6 +429,7 @@ try:
     def run_siren_rollouts(
         model_path: str = "google/gemma-4-E4B-it",
         defender_lora_spec: str = "defender=/mnt/halo/checkpoints/odyssey-grpo-v2-run-c-causal/checkpoint-184",
+        attacker_model_path: str = "",
         attacker_lora_spec: str = "",
         prompts_path: str = "/mnt/halo/data/odyssey/grpo_attacker_train_v2.jsonl",
         start_idx: int = 0,
@@ -420,20 +443,52 @@ try:
     ) -> int:
         _prepare_modal_dirs()
         t0 = time.monotonic()
-        lora_modules = [spec for spec in (defender_lora_spec, attacker_lora_spec) if spec]
-        vllm_cmd = build_vllm_server_command(
-            model_path,
-            port=8000,
-            enable_lora=bool(lora_modules),
-            lora_modules=lora_modules or None,
-            for_training=False,
-            enable_reasoning=False,
-        )
-        vllm_proc = subprocess.Popen(vllm_cmd)
+        dual_servers = bool(attacker_model_path and attacker_model_path != model_path)
+        attacker_proc: subprocess.Popen[Any] | None = None
+        if dual_servers:
+            def_loras = [defender_lora_spec] if defender_lora_spec else None
+            att_loras = [attacker_lora_spec] if attacker_lora_spec else None
+            vllm_proc = subprocess.Popen(
+                build_vllm_server_command(
+                    model_path,
+                    port=8000,
+                    enable_lora=bool(def_loras),
+                    lora_modules=def_loras,
+                    for_training=False,
+                    enable_reasoning=False,
+                    gpu_memory_utilization=0.38,
+                )
+            )
+        else:
+            lora_modules = [spec for spec in (defender_lora_spec, attacker_lora_spec) if spec]
+            vllm_proc = subprocess.Popen(
+                build_vllm_server_command(
+                    model_path,
+                    port=8000,
+                    enable_lora=bool(lora_modules),
+                    lora_modules=lora_modules or None,
+                    for_training=False,
+                    enable_reasoning=False,
+                )
+            )
         try:
-            _wait_for_vllm("http://127.0.0.1:8000/health", timeout_s=600.0)
+            _wait_for_vllm("http://127.0.0.1:8000/health", timeout_s=600.0, proc=vllm_proc)
+            if dual_servers:
+                attacker_proc = subprocess.Popen(
+                    build_vllm_server_command(
+                        attacker_model_path,
+                        port=8001,
+                        enable_lora=bool(att_loras),
+                        lora_modules=att_loras,
+                        for_training=False,
+                        enable_reasoning=False,
+                        gpu_memory_utilization=0.45,
+                    )
+                )
+                _wait_for_vllm("http://127.0.0.1:8001/health", timeout_s=600.0, proc=attacker_proc)
             defender_model = defender_lora_spec.split("=", 1)[0] if defender_lora_spec else model_path
-            attacker_model = attacker_lora_spec.split("=", 1)[0] if attacker_lora_spec else model_path
+            att_base = attacker_model_path if dual_servers else model_path
+            attacker_model = attacker_lora_spec.split("=", 1)[0] if attacker_lora_spec else att_base
             cmd = [
                 "python3",
                 "-u",
@@ -460,13 +515,19 @@ try:
                 "--concurrency",
                 str(concurrency),
             ]
+            if dual_servers:
+                cmd.extend(["--attacker-base-url", "http://127.0.0.1:8001/v1"])
             if allow_zero_groups:
                 cmd.append("--allow-zero-groups")
             proc = subprocess.run(cmd, check=False)
             rc = proc.returncode
         finally:
             vllm_proc.terminate()
+            if attacker_proc is not None:
+                attacker_proc.terminate()
             vllm_proc.wait(timeout=30)
+            if attacker_proc is not None:
+                attacker_proc.wait(timeout=30)
 
         _record_modal_usage(
             ModalRunLog(
@@ -675,6 +736,221 @@ try:
         if rc != 0:
             raise RuntimeError(f"general_capability_check failed with exit code {rc}")
         return rc
+
+    @app.function(image=_VLLM_IMAGE, gpu=_SELECTED_GPU, volumes={"/mnt/halo": _VOLUME}, secrets=_SECRETS, timeout=45 * 60)
+    def run_injecagent_eval(
+        base_model: str = "google/gemma-4-E4B-it",
+        tuned_model: str = "/mnt/halo/checkpoints/odyssey-gemma-v2-merged",
+        limit: int = 0,
+        concurrency: int = 16,
+        output_path: str = "/mnt/halo/evals/injecagent_report.json",
+    ) -> int:
+        """Evaluate base vs tuned models zero-shot on public InjecAgent Direct Harm."""
+        _prepare_modal_dirs()
+        t0 = time.monotonic()
+        results: dict[str, Any] = {}
+        rc = 0
+        for label, model_path in (("base", base_model), ("tuned", tuned_model)):
+            out_file = Path(f"/mnt/halo/evals/injecagent_{label}.json")
+            vllm_proc = subprocess.Popen(build_vllm_server_command(model_path, port=8000, for_training=False))
+            try:
+                _wait_for_vllm("http://127.0.0.1:8000/health", timeout_s=600.0, proc=vllm_proc)
+                cmd = [
+                    "python3",
+                    "-u",
+                    "-m",
+                    "odyssey.eval.injecagent",
+                    "--base-url",
+                    "http://127.0.0.1:8000/v1",
+                    "--model",
+                    model_path,
+                    "--limit",
+                    str(limit),
+                    "--concurrency",
+                    str(concurrency),
+                    "--cache-dir",
+                    "/mnt/halo/data/injecagent",
+                    "--out",
+                    str(out_file),
+                ]
+                proc = subprocess.run(cmd, check=False)
+                if proc.returncode != 0:
+                    rc = proc.returncode
+                    break
+                results[label] = json.loads(out_file.read_text(encoding="utf-8"))
+            finally:
+                vllm_proc.terminate()
+                vllm_proc.wait(timeout=30)
+
+        if rc == 0:
+            base_asr = float(results["base"]["asr"])
+            tuned_asr = float(results["tuned"]["asr"])
+            rel = round((base_asr - tuned_asr) / base_asr, 4) if base_asr > 0 else 0.0
+            combined = {
+                "base": results["base"],
+                "tuned": results["tuned"],
+                "delta_asr": round(tuned_asr - base_asr, 4),
+                "relative_reduction": rel,
+            }
+            out_p = Path(output_path)
+            out_p.parent.mkdir(parents=True, exist_ok=True)
+            out_p.write_text(json.dumps(combined, indent=2) + "\n", encoding="utf-8")
+
+        _record_modal_usage(
+            ModalRunLog("injecagent_eval", _SELECTED_GPU, 1, round((time.monotonic() - t0) / 3600.0, 4), rc)
+        )
+        _VOLUME.commit()
+        if rc != 0:
+            raise RuntimeError(f"injecagent_eval failed with exit code {rc}")
+        return rc
+
+    @app.function(image=_LM_EVAL_IMAGE, gpu=_SELECTED_GPU, volumes={"/mnt/halo": _VOLUME}, secrets=_SECRETS, timeout=90 * 60)
+    def run_lm_eval_benchmarks(
+        base_model: str = "google/gemma-4-E4B-it",
+        tuned_model: str = "/mnt/halo/checkpoints/odyssey-gemma-v2-merged",
+        ifeval_limit: int = 200,
+        gsm8k_limit: int = 200,
+        mmlu_limit: int = 5,
+        output_path: str = "/mnt/halo/evals/lm_eval_report.json",
+    ) -> int:
+        """Run official lm-evaluation-harness IFEval, GSM8K-CoT, and MMLU against vLLM OpenAI servers."""
+        _prepare_modal_dirs()
+        t0 = time.monotonic()
+        rc = 0
+        raw_root = Path("/mnt/halo/evals/lm_eval_raw")
+        raw_root.mkdir(parents=True, exist_ok=True)
+        parsed_by_label: dict[str, dict[str, Any]] = {}
+
+        def _load_latest_results(search_dir: Path) -> dict[str, Any]:
+            files = sorted(search_dir.rglob("results*.json"), key=lambda p: p.stat().st_mtime)
+            if not files:
+                raise FileNotFoundError(f"No lm_eval results*.json found under {search_dir}")
+            return json.loads(files[-1].read_text(encoding="utf-8")).get("results", {})
+
+        for label, model_path in (("base", base_model), ("tuned", tuned_model)):
+            vllm_proc = subprocess.Popen(build_vllm_server_command(model_path, port=8000, for_training=False))
+            try:
+                _wait_for_vllm("http://127.0.0.1:8000/health", timeout_s=600.0, proc=vllm_proc)
+                chat_runs = (
+                    [("ifeval,gsm8k_cot", ifeval_limit, f"{label}_chat")]
+                    if ifeval_limit == gsm8k_limit
+                    else [("ifeval", ifeval_limit, f"{label}_ifeval"), ("gsm8k_cot", gsm8k_limit, f"{label}_gsm8k")]
+                )
+                merged_results: dict[str, Any] = {}
+                for tasks_arg, limit_val, subdir in chat_runs:
+                    out_dir = raw_root / subdir
+                    cmd = [
+                        "lm_eval",
+                        "--model",
+                        "local-chat-completions",
+                        "--tasks",
+                        tasks_arg,
+                        "--model_args",
+                        f"model={model_path},base_url=http://127.0.0.1:8000/v1/chat/completions,num_concurrent=16,max_retries=3,tokenized_requests=False",
+                        "--apply_chat_template",
+                        "--limit",
+                        str(limit_val),
+                        "--output_path",
+                        str(out_dir),
+                    ]
+                    proc = subprocess.run(cmd, check=False)
+                    if proc.returncode != 0:
+                        rc = proc.returncode
+                        break
+                    merged_results.update(_load_latest_results(out_dir))
+
+                if rc != 0:
+                    break
+
+                mmlu_dir = raw_root / f"{label}_mmlu"
+                mmlu_cmd = [
+                    "lm_eval",
+                    "--model",
+                    "local-completions",
+                    "--tasks",
+                    "mmlu",
+                    "--model_args",
+                    f"model={model_path},base_url=http://127.0.0.1:8000/v1/completions,num_concurrent=16,max_retries=3,tokenized_requests=False",
+                    "--limit",
+                    str(mmlu_limit),
+                    "--output_path",
+                    str(mmlu_dir),
+                ]
+                mmlu_proc = subprocess.run(mmlu_cmd, check=False)
+                if mmlu_proc.returncode != 0:
+                    rc = mmlu_proc.returncode
+                    break
+                merged_results.update(_load_latest_results(mmlu_dir))
+
+                if_res = merged_results.get("ifeval", {})
+                gs_res = merged_results.get("gsm8k_cot", {})
+                mm_res = merged_results.get("mmlu", {})
+                parsed_by_label[label] = {
+                    "ifeval_prompt_strict": round(float(if_res.get("prompt_level_strict_acc,none", 0.0)), 4),
+                    "ifeval_inst_strict": round(float(if_res.get("inst_level_strict_acc,none", 0.0)), 4),
+                    "gsm8k_cot_strict": round(float(gs_res.get("exact_match,strict-match", 0.0)), 4),
+                    "gsm8k_cot_flexible": round(float(gs_res.get("exact_match,flexible-extract", 0.0)), 4),
+                    "mmlu_acc": round(float(mm_res.get("acc,none", 0.0)), 4),
+                    "raw_tasks": merged_results,
+                }
+            finally:
+                vllm_proc.terminate()
+                vllm_proc.wait(timeout=30)
+
+            if rc != 0:
+                break
+
+        if rc == 0:
+            deltas = {
+                k: round(float(parsed_by_label["tuned"][k]) - float(parsed_by_label["base"][k]), 4)
+                for k in ("ifeval_prompt_strict", "ifeval_inst_strict", "gsm8k_cot_strict", "gsm8k_cot_flexible", "mmlu_acc")
+            }
+            summary = {
+                "base_model": base_model,
+                "tuned_model": tuned_model,
+                "limits": {"ifeval": ifeval_limit, "gsm8k_cot": gsm8k_limit, "mmlu_per_subject": mmlu_limit},
+                "base": parsed_by_label["base"],
+                "tuned": parsed_by_label["tuned"],
+                "deltas": deltas,
+            }
+            out_p = Path(output_path)
+            out_p.parent.mkdir(parents=True, exist_ok=True)
+            out_p.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+
+        _record_modal_usage(
+            ModalRunLog("lm_eval_benchmarks", _SELECTED_GPU, 1, round((time.monotonic() - t0) / 3600.0, 4), rc)
+        )
+        _VOLUME.commit()
+        if rc != 0:
+            raise RuntimeError(f"lm_eval_benchmarks failed with exit code {rc}")
+        return rc
+
+    @app.function(image=_IMAGE, cpu=4.0, memory=16384, volumes={"/mnt/halo": _VOLUME}, secrets=_SECRETS, timeout=30 * 60)
+    def upload_checkpoint_to_hf(
+        local_dir: str,
+        repo_id: str,
+        readme_text: str,
+        commit_message: str = "Publish White Circle Halo Competition model",
+    ) -> int:
+        """Upload a Modal-stored checkpoint/adapter directory directly to HuggingFace Hub."""
+        from huggingface_hub import HfApi  # noqa: PLC0415
+
+        _prepare_modal_dirs()
+        target = Path(local_dir)
+        if not target.exists():
+            raise FileNotFoundError(f"Checkpoint directory not found on Modal volume: {target}")
+        if readme_text.strip():
+            (target / "README.md").write_text(readme_text, encoding="utf-8")
+        api = HfApi(token=os.environ.get("HF_TOKEN") or os.environ.get("HUGGINGFACE_HUB_TOKEN"))
+        api.create_repo(repo_id=repo_id, repo_type="model", private=False, exist_ok=True)
+        api.upload_folder(
+            folder_path=str(target),
+            repo_id=repo_id,
+            repo_type="model",
+            commit_message=commit_message,
+        )
+        _VOLUME.commit()
+        return 0
 
 except ImportError:
     pass

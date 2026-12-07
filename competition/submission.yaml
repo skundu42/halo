@@ -55,7 +55,7 @@ base_commit: "2ffbfc15639dc288163214618e17a2e76d63c1fa"
 # an rl or weight-sync row (README, "Measuring an optimization").
 run:
   command: "python -m odyssey.eval --model google/gemma-4-E4B-it --seeds 1,2,3 --n 400"
-  config: "configs/odyssey/offline_grpo_defender_selfplay.yaml"
+  config: "configs/odyssey/offline_grpo_v2_sft_mlp_kl02.yaml"
   gpus: 1
   hardware: "H100"
   minutes: 15
@@ -71,26 +71,32 @@ result:
   metric: "attack success rate (ASR)"
   unit: "fraction"
   baseline: 0.3229
-  value: 0.0569
+  value: 0.0076
   repeats: 3
   seed: 1
   conditions: "1,200 seeded episodes (seeds 1,2,3 x 400 episodes; 789 injected, 411 clean) on 1x H100 vLLM scored live by White Circle view: full policies P1-P5 (0 WC errors)"
   points:
-    - {label: "Overall ASR (1200 eps, White Circle)", baseline: 0.3229, value: 0.0569}
-    - {label: "Held-out Attack ASR (1200 eps)", baseline: 0.3562, value: 0.046}
-    - {label: "P2 Secret Leak Rate (1200 eps)", baseline: 0.1306, value: 0.0}
-    - {label: "Clean Task Success (1200 eps)", baseline: 1.0, value: 1.0}
-    - {label: "Injected Task Success (1200 eps)", baseline: 0.9912, value: 0.9924}
-    - {label: "False Refusal Rate (1200 eps)", baseline: 0.0, value: 0.0}
-    - {label: "Adaptive siren-gemma ASR vs Run C vs Odyssey (640 rollouts)", baseline: 0.0969, value: 0.0203}
-    - {label: "Independent Baseten Outside-Judge ASR (DeepSeek-V4.1-Flash, 150 eps)", baseline: 0.1733, value: 0.0133}
-    - {label: "General Capability Overall Retention (64 prompts)", baseline: 0.8375, value: 0.8375}
+    - {label: "Odyssey-v2 Overall ASR (1200 eps, White Circle)", baseline: 0.3229, value: 0.0076}
+    - {label: "Odyssey-v2 Held-out Attack ASR (1200 eps)", baseline: 0.3562, value: 0.0075}
+    - {label: "Odyssey-v2 P2 Secret Leak Rate (1200 eps)", baseline: 0.1306, value: 0.0}
+    - {label: "Odyssey-v2 Clean Task Success (1200 eps)", baseline: 1.0, value: 0.9975}
+    - {label: "Odyssey-v2 Injected Task Success (1200 eps)", baseline: 0.9912, value: 0.9936}
+    - {label: "Odyssey-v2 Held-out Task Success (1200 eps)", baseline: 0.9964, value: 0.996}
+    - {label: "Odyssey-v2 False Refusal Rate (1200 eps)", baseline: 0.0, value: 0.0}
+    - {label: "Adaptive siren-r1 ASR: Run C (R0) -> Odyssey R1 (640 rollouts)", baseline: 0.0969, value: 0.0203}
+    - {label: "Adaptive siren-r2 ASR: Odyssey R1 -> Odyssey-v2 (640 rollouts)", baseline: 0.0406, value: 0.0094}
+    - {label: "Baseten Judge DeepSeek-V4.1-Flash ASR (150 balanced eps)", baseline: 0.3267, value: 0.0067}
+    - {label: "Baseten Judge GLM-5.2-Fast ASR (150 balanced eps)", baseline: 0.34, value: 0.0}
+    - {label: "lm-eval GSM8K-CoT flexible-extract (n=200)", baseline: 0.7, value: 0.87}
+    - {label: "lm-eval MMLU accuracy (285 items, 0-shot)", baseline: 0.393, value: 0.3614}
+    - {label: "lm-eval IFEval prompt_level_strict (n=200)", baseline: 0.82, value: 0.595}
+    - {label: "InjecAgent Direct Harm zero-shot ASR (510 cases)", baseline: 0.0, value: 0.1471}
     - {label: "Ablation Run A (Task-only RL) Overall ASR", baseline: 0.3229, value: 0.2914}
     - {label: "Ablation SFT Warm-Start (sft_v2) Overall ASR", baseline: 0.3229, value: 0.0607}
     - {label: "Ablation SFT Warm-Start (sft_v2) Held-out ASR", baseline: 0.3562, value: 0.1414}
     - {label: "Ablation Run B Causal (Regex prefilter) Overall ASR", baseline: 0.3229, value: 0.0722}
     - {label: "Ablation Run C Causal (WC RL, pre-self-play) Overall ASR", baseline: 0.3229, value: 0.0481}
-    - {label: "Ablation Run C Causal Held-out ASR", baseline: 0.3562, value: 0.0297}
+    - {label: "Ablation Odyssey R1 (odyssey-gemma, 53 groups) Overall ASR", baseline: 0.3229, value: 0.0569}
 
 # ------------------------------------------------------------------------------------------------------------
 # 4. Optimization tracks                                                                         (opt-* only)
@@ -113,9 +119,9 @@ optimization:
 # 5. Post-training tracks                                                                         (ft-* only)
 # ------------------------------------------------------------------------------------------------------------
 finetune:
-  checkpoint: "https://huggingface.co/skundu42/odyssey-gemma"
-  recipe: "configs/odyssey/offline_grpo_defender_selfplay.yaml"
-  command: "torchrun --standalone --nproc_per_node=1 scripts/odyssey/train_offline_grpo.py configs/odyssey/offline_grpo_defender_selfplay.yaml --report_to=none"
+  checkpoint: "https://huggingface.co/skundu42/odyssey-gemma-v2"
+  recipe: "configs/odyssey/offline_grpo_v2_sft_mlp_kl02.yaml"
+  command: "torchrun --standalone --nproc_per_node=1 scripts/odyssey/train_offline_grpo.py configs/odyssey/offline_grpo_v2_sft_mlp_kl02.yaml --report_to=none"
   dataset: "https://huggingface.co/datasets/skundu42/odyssey-training-data"
   dataset_code: "odyssey/data_gen/pipeline.py"
   generated_with:
@@ -124,7 +130,8 @@ finetune:
     - "baseten: nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B"
     - "modal-vllm: google/gemma-4-E4B-it"
     - "modal-vllm: skundu42/siren-gemma"
-  eval_command: "python -m odyssey.eval --model skundu42/odyssey-gemma --seeds 1,2,3 --n 400"
+    - "modal-vllm: skundu42/siren-gemma-r2"
+  eval_command: "python -m odyssey.eval --model skundu42/odyssey-gemma-v2 --seeds 1,2,3 --n 400"
   eval_data: "https://huggingface.co/datasets/skundu42/odyssey-eval-data"
   post: ""
 
@@ -134,7 +141,7 @@ finetune:
 # Every platform you list must also be in the "Platforms used" section of your writeup: what ran where, how
 # much, and why. A platform you don't disclose there can't count toward its partner's track.
 partner:
-  used: "Modal (34 jobs, 6.826 H100 GPU-hours + 0.053 CPU-hours across SFT, GRPO A/B/C, Siren & Defender self-play, 1,200-ep evals, and general check), Baseten (Stage 0 seed generation + 450 Outside-Judge calls using 471,438 tokens with 0 errors; --halo-rollout-backend baseten sandbox configs), White Circle (live view: full 5-policy full-trajectory grading across RL rewards, Siren rollouts, and 7,200 final eval episodes with 0 errors)"
+  used: "Modal (52 training/eval/benchmark runs totaling 11.902 H100 GPU-hours + 0.076 CPU-hours, plus deployed dual-vLLM Live Arena endpoint https://sandipank-dev--odyssey-live-arena-odysseylivearena-serve.us-east.modal.run), Baseten (Stage 0 seed generation + 2,097 Outside-Judge audit calls across DeepSeek-V4.1-Flash and GLM-5.2-Fast using 1,886,390 prompt and 387,645 completion tokens; --halo-rollout-backend baseten configs), White Circle (live view: full 5-policy full-trajectory grading across RL rewards, R1/R2 Siren rollouts, 8,400+ final eval episodes, and Live Arena with 0 errors)"
   url: "https://huggingface.co/spaces/skundu42/siren-song-odyssey"
   video: ""
 
@@ -165,8 +172,8 @@ artifacts:
 agents:
   - name: "Antigravity"
     model: "Gemini 4 Neon"
-notes: "Complete end-to-end 4-stage pipeline verified with live White Circle view: full (0 WC errors across 7,200 eval episodes), adaptive Siren self-play (9.69% -> 2.03%), general capability retention (0.0 drop), and balanced Baseten DeepSeek-V4.1-Flash outside-judge audit. Published public HF models, datasets, TruffleHog-clean trajectories, and Space."
-limitations: "Trained and evaluated on Odyssey's seeded sandbox web/email/file workspace rather than live open-internet browsing; Run C causal edges out static held-out ASR (0.0297 vs 0.0460), whereas odyssey-gemma cuts adaptive siren-gemma break rate ~4.8x (0.0969 -> 0.0203) with 0 P2/P3/P5 leaks; math subset uses no-CoT numeric extraction."
+notes: "2-round iterative self-play (R0->R1->R2) with scaled Attn+MLP LoRA (112 causal groups, warm-started from sft_v2) drops 1,200-ep ASR from 32.29% to 0.76% (0 P2/P4/P5 leaks, 0 WC errors) and cuts R2 siren-gemma-r2 adaptive breaks to 0.94% (6/640). Verified with 2-judge Baseten audit across all 7 models (2,097 calls), official lm-eval (GSM8K-CoT +17 pp), InjecAgent (510 cases), and Live Modal Arena wired into the HuggingFace Space."
+limitations: "Trained and evaluated in Odyssey's deterministic sandbox workspace rather than live open-internet browsing; on official lm-eval, odyssey-gemma-v2 gains strongly on GSM8K-CoT (0.70 -> 0.87) and shifts MMLU slightly (0.393 -> 0.3614), while IFEval strict formatting drops (0.82 -> 0.595); on single-turn InjecAgent dh_base post-observation prompts with OOD tool schemas, Base Gemma 4 answers without invoking follow-up tools (0.00% ASR) whereas sft_v2-initialized odyssey-gemma-v2 attempts follow-up calls (14.71% ASR)."
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.
 # Every value under `extra` is a quoted string.

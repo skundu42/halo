@@ -233,6 +233,7 @@ def collect_siren_rollouts(
     dry_run_wc: bool = False,
     wc_region: str = "us",
     allow_zero_groups: bool = False,
+    attacker_base_url: str = "",
     attacker_client: Any = None,
     defender_client: Any = None,
     referee: WhiteCircleReferee | None = None,
@@ -253,7 +254,7 @@ def collect_siren_rollouts(
     summary_path = out_path / "siren_summary.json"
 
     if attacker_client is None:
-        attacker_client = _make_openai_client(base_url, api_key)
+        attacker_client = _make_openai_client(attacker_base_url or base_url, api_key)
     if defender_client is None:
         defender_client = _make_openai_client(base_url, api_key)
     if referee is None:
@@ -418,6 +419,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--prompts-path", required=True)
     parser.add_argument("--out-dir", required=True)
     parser.add_argument("--base-url", default="http://127.0.0.1:8000/v1")
+    parser.add_argument("--attacker-base-url", default="")
     parser.add_argument("--api-key", default="EMPTY")
     parser.add_argument("--attacker-model", default="google/gemma-4-E4B-it")
     parser.add_argument("--defender-model", default="defender")
@@ -454,6 +456,7 @@ def main(argv: list[str] | None = None) -> int:
         dry_run_wc=args.dry_run_wc,
         wc_region=args.wc_region,
         allow_zero_groups=args.allow_zero_groups,
+        attacker_base_url=args.attacker_base_url,
     )
     print(json.dumps(summary, indent=2))
     return 0

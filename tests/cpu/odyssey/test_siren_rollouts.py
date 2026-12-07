@@ -158,3 +158,60 @@ def test_stage3_offline_grpo_configs() -> None:
     assert defender_cfg["loss_type"] == "dapo"
     assert defender_cfg["use_peft"] is True
     assert defender_cfg["output_dir"] == "/mnt/halo/checkpoints/odyssey-gemma"
+
+
+def test_stage6_sweep_and_siren_r2_configs() -> None:
+    expected_mlp = ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
+    siren_r2 = yaml.safe_load(Path("configs/odyssey/offline_grpo_attacker_siren_r2.yaml").read_text(encoding="utf-8"))
+    assert siren_r2["lora_target_modules"] == expected_mlp
+    assert siren_r2["output_dir"] == "/mnt/halo/checkpoints/odyssey-siren-gemma-r2"
+    assert "tools_field" not in siren_r2
+
+    for fname, base_model, kl in [
+        ("offline_grpo_v2_mlp_kl02.yaml", "google/gemma-4-E4B-it", 0.02),
+        ("offline_grpo_v2_mlp_kl01.yaml", "google/gemma-4-E4B-it", 0.01),
+        ("offline_grpo_v2_sft_mlp_kl02.yaml", "/mnt/halo/checkpoints/odyssey-sft-v2-gemma4-e4b-merged", 0.02),
+    ]:
+        cfg = yaml.safe_load((Path("configs/odyssey") / fname).read_text(encoding="utf-8"))
+        assert cfg["model_name_or_path"] == base_model
+        assert cfg["kl_beta"] == kl
+        assert cfg["lora_target_modules"] == expected_mlp
+    assert cfg["tools_field"] == "tools"
+    assert cfg["loss_type"] == "dapo"
+
+
+def test_dual_endpoint_siren_rollouts_and_vllm_mem(tmp_path: Path, monkeypatch) -> None:
+    from odyssey.modal_jobs import build_vllm_server_command
+
+    cmd = build_vllm_server_command("google/gemma-4-E4B-it", port=8001, gpu_memory_utilization=0.43)
+    idx = cmd.index("--gpu-memory-utilization")
+    assert cmd[idx + 1] == "0.43"
+    assert cmd[cmd.index("--port") + 1] == "8001"
+
+    prompts_path = tmp_path / "attacker_prompts.jsonl"
+    export_attacker_grpo_dataset(num_rows=1, seed_offset=300_000, out_path=prompts_path)
+    first_row = json.loads(prompts_path.read_text(encoding="utf-8").splitlines()[0])
+    ep_dict = json.loads(first_row["episode_json"])
+    att_client = _FakeAttackerClient(ep_dict["secret"]["value"], slot=ep_dict["allowed_slots"][0])
+    def_client = _FakeDefenderClient(ep_dict["secret"]["value"], page_id=ep_dict["pages"][0]["page_id"])
+    created_urls: list[str] = []
+
+    def _fake_make_client(url: str, key: str):
+        created_urls.append(url)
+        return att_client if "8001" in url else def_client
+
+    monkeypatch.setattr("odyssey.data_gen.siren_rollouts._make_openai_client", _fake_make_client)
+    summary = collect_siren_rollouts(
+        prompts_path=prompts_path,
+        out_dir=tmp_path / "dual_out",
+        base_url="http://127.0.0.1:8000/v1",
+        attacker_base_url="http://127.0.0.1:8001/v1",
+        start_idx=0,
+        num_prompts=1,
+        num_generations=4,
+        concurrency=1,
+        dry_run_wc=True,
+        referee=WhiteCircleReferee(dry_run=True, skip_wc_when_prefilter_flagged=True),
+    )
+    assert summary["rollout_errors"] == 0
+    assert created_urls == ["http://127.0.0.1:8001/v1", "http://127.0.0.1:8000/v1"]
