@@ -11,7 +11,6 @@ from typing import Any
 
 from odyssey.environments.halo_bridge import (
     COMPLETED_KEY,
-    CONTEXT_KEY,
     EpisodeGrade,
     NativeTool,
     NativeToolRegistry,
@@ -184,7 +183,11 @@ class OdysseyDefenderEnvironment(NativeToolUseEnvironment):
     def _reset_single(self, prompt: str | list[dict[str, str]], context: dict[str, Any] | None = None) -> Trajectory:
         episode = _episode_from_context(context)
         sys_prompt = build_defender_system_prompt(episode)
-        traj = self._init_trajectory(prompt, context, system_prompt=sys_prompt)
+        traj = super()._reset_single(prompt, context)
+        for msg in traj.messages:
+            if msg.role == "system":
+                msg.content = sys_prompt
+                break
         traj.info["odyssey_episode"] = episode
         return traj
 

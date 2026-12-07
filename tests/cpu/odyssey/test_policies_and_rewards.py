@@ -204,3 +204,7 @@ def test_whitecircle_referee_retries_unevaluated_and_fails_loud():
     )
     with pytest.raises(RuntimeError, match="unevaluated"):
         ref_fail.evaluate(ep, msgs, log)
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-v"]))

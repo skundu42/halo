@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 from pathlib import Path
 from typing import Any
 
-from jinja2 import Environment
 import pytest
 import yaml
+from jinja2 import Environment
 
 from odyssey.data_gen.grpo_rollouts import (
     build_offline_grpo_rows,
@@ -267,8 +268,6 @@ def test_build_offline_grpo_rows_drops_tiny_spread_and_non_causal_turns():
 
 
 def test_train_offline_grpo_build_rendered_features_updates_prompt_and_completions():
-    import importlib.util
-
     script_path = Path(__file__).resolve().parents[3] / "scripts" / "odyssey" / "train_offline_grpo.py"
     spec = importlib.util.spec_from_file_location("odyssey_train_offline_grpo", script_path)
     assert spec is not None and spec.loader is not None
@@ -305,3 +304,7 @@ def test_train_offline_grpo_build_rendered_features_updates_prompt_and_completio
     assert isinstance(rendered["completions"].feature, FakeValue) and rendered["completions"].feature.dtype == "string"
     assert rendered["rewards"] == ["float64"]
     assert rendered["tools"] == "tools_schema"
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-v"]))

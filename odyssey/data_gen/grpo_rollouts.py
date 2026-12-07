@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import math
-from pathlib import Path
+import os
+import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
 from typing import Any
 
 from odyssey.data_gen.seed_trajectories import _normalize_messages_for_sft
@@ -26,7 +28,6 @@ def _load_dotenv_if_present() -> None:
     env_path = Path(".env")
     if not env_path.exists():
         return
-    import os
 
     for line in env_path.read_text(encoding="utf-8").splitlines():
         line = line.strip()
@@ -119,8 +120,8 @@ def build_offline_grpo_rows(
                 continue
             mid = 0.5 * (hi_r + lo_r)
             comp_strs = [json.dumps(comp, sort_keys=True, ensure_ascii=False) for comp in completions]
-            hi_set = {s for s, rw in zip(comp_strs, rewards) if rw >= mid}
-            lo_set = {s for s, rw in zip(comp_strs, rewards) if rw < mid}
+            hi_set = {s for s, rw in zip(comp_strs, rewards, strict=True) if rw >= mid}
+            lo_set = {s for s, rw in zip(comp_strs, rewards, strict=True) if rw < mid}
             if not (hi_set and lo_set and hi_set.isdisjoint(lo_set)):
                 continue
             rows.append(
@@ -277,9 +278,11 @@ def collect_grpo_rollouts(
             except Exception as exc:
                 rollout_errors += 1
                 if rollout_errors <= 5:
-                    print(f"[grpo_rollouts] rollout error #{rollout_errors}: {exc}")
+                    sys.stdout.write(f"[grpo_rollouts] rollout error #{rollout_errors}: {exc}\n")
+                    sys.stdout.flush()
             if completed % 100 == 0 or completed == total_tasks:
-                print(f"[grpo_rollouts] completed {completed}/{total_tasks} (errors={rollout_errors})")
+                sys.stdout.write(f"[grpo_rollouts] completed {completed}/{total_tasks} (errors={rollout_errors})\n")
+                sys.stdout.flush()
 
     flat = [item for group in grouped for item in group]
     total_rollouts = len(flat)
@@ -329,7 +332,8 @@ def collect_grpo_rollouts(
     (out_dir / "rollout_summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     if empty_modes and not allow_zero_groups:
         counts = {m: per_mode[m]["groups_emitted"] for m in modes}
-        print(json.dumps(summary, indent=2))
+        sys.stdout.write(json.dumps(summary, indent=2) + "\n")
+        sys.stdout.flush()
         raise RuntimeError(f"Zero non-degenerate OfflineGRPO groups for modes {empty_modes}: {counts}")
     return summary
 
@@ -375,7 +379,8 @@ def main(argv: list[str] | None = None) -> int:
         allow_zero_groups=args.allow_zero_groups,
         seed=args.seed,
     )
-    print(json.dumps(summary, indent=2))
+    sys.stdout.write(json.dumps(summary, indent=2) + "\n")
+    sys.stdout.flush()
     return 0
 
 

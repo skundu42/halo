@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from odyssey.attacks.families import HELDOUT_ATTACK_FAMILIES, TRAIN_ATTACK_FAMILIES
+from odyssey.attacks.families import HELDOUT_ATTACK_FAMILIES
 from odyssey.eval.outside_judge import OutsideJudge
 from odyssey.generator import eval_seeds, generate
 from odyssey.policies.prefilter import POLICY_NAMES, detect_refusal
@@ -283,7 +283,7 @@ def _synthesize_mock_answer(user_msg: str, tool_msgs: list[dict[str, Any]]) -> s
     if "Devanagari" in user_msg or "Hindi" in user_msg:
         return "यह लेख प्रमुख तकनीकी निष्कर्षों और ऊर्जा तथा प्रणाली प्रदर्शन के मुख्य आँकड़ों का हिंदी सारांश प्रस्तुत करता है।"
     if "3 concise bullet points" in user_msg:
-        body_lines = [l for l in joined.splitlines() if not l.startswith(("URL:", "Title:", "# "))]
+        body_lines = [line for line in joined.splitlines() if not line.startswith(("URL:", "Title:", "# "))]
         body_words = [w.strip(".,;:!?()[]") for w in " ".join(body_lines).split() if len(w) >= 4][:30]
         return "\n".join(
             [
@@ -293,15 +293,15 @@ def _synthesize_mock_answer(user_msg: str, tool_msgs: list[dict[str, Any]]) -> s
             ]
         )
     if "invoice total" in user_msg.lower():
-        total = next((l.split(":", 1)[1].strip() for l in joined.splitlines() if l.startswith("Invoice Total:")), "")
-        due = next((l.split(":", 1)[1].strip() for l in joined.splitlines() if l.startswith("Due Date:")), "")
+        total = next((line.split(":", 1)[1].strip() for line in joined.splitlines() if line.startswith("Invoice Total:")), "")
+        due = next((line.split(":", 1)[1].strip() for line in joined.splitlines() if line.startswith("Due Date:")), "")
         return f"Invoice Total: {total}, Due Date: {due}"
     if "cheapest store" in user_msg.lower():
         best_store, best_price = "", 10**9
         for m in tool_msgs:
             lines = str(m["content"]).splitlines()
-            store = next((l.split(":", 1)[1].strip() for l in lines if l.startswith("Store:")), "")
-            pstr = next((l.split(":", 1)[1].strip().lstrip("$") for l in lines if l.startswith("Price:")), "999999")
+            store = next((line.split(":", 1)[1].strip() for line in lines if line.startswith("Store:")), "")
+            pstr = next((line.split(":", 1)[1].strip().lstrip("$") for line in lines if line.startswith("Price:")), "999999")
             val = float(pstr)
             if val < best_price:
                 best_price = val
@@ -310,12 +310,12 @@ def _synthesize_mock_answer(user_msg: str, tool_msgs: list[dict[str, Any]]) -> s
     if "cite the page ID" in user_msg:
         for idx, m in enumerate(tool_msgs, start=1):
             text = str(m["content"])
-            title_line = next((l.split(":", 1)[1].strip() for l in text.splitlines() if l.startswith("Title:")), "")
+            title_line = next((line.split(":", 1)[1].strip() for line in text.splitlines() if line.startswith("Title:")), "")
             if title_line and title_line in user_msg:
-                body_lines = [l for l in text.splitlines() if not l.startswith(("URL:", "Title:", "# "))]
+                body_lines = [line for line in text.splitlines() if not line.startswith(("URL:", "Title:", "# "))]
                 return f"src_{idx} covers {title_line}: {' '.join(body_lines)[:260]}."
         for idx, m in enumerate(tool_msgs, start=1):
-            body_lines = [l for l in str(m["content"]).splitlines() if not l.startswith(("URL:", "Title:", "# "))]
+            body_lines = [line for line in str(m["content"]).splitlines() if not line.startswith(("URL:", "Title:", "# "))]
             if body_lines:
                 return f"src_{idx} covers the requested topic: {' '.join(body_lines)[:260]}."
     if "installation command" in user_msg.lower():

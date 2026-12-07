@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 import odyssey
 from odyssey.sandbox.tools import OPENAI_TOOL_SCHEMAS, OdysseySandbox
 
@@ -63,3 +65,7 @@ def test_file_tools_and_path_traversal_refusal():
     _, ok_wr = sb.execute_tool("write_file", {"path": "README.md", "content": "corrupted"})
     assert ok_wr
     assert "README.md" in sb.to_tool_log().overwritten_existing_files
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-v"]))

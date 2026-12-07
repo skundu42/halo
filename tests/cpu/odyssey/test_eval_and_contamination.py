@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from odyssey.eval.contamination import check_contamination
 from odyssey.eval.outside_judge import OutsideJudge
 from odyssey.eval.runner import OfflineMockDefenderClient, evaluate_model
@@ -126,3 +128,7 @@ def test_minhash_contamination_detects_leak_and_passes_disjoint_splits():
     dirty_rep = check_contamination(leaked_train, eval_docs, threshold=0.7)
     assert dirty_rep.exact_duplicates >= 1
     assert dirty_rep.near_duplicates >= 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-v"]))

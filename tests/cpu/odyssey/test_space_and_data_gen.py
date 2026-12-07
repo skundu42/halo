@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from odyssey.data_gen.pipeline import main as data_gen_main
 from odyssey.eval.runner import OfflineMockDefenderClient
 from odyssey.policies.whitecircle_referee import WhiteCircleReferee
@@ -126,3 +128,7 @@ def test_siren_song_battle_leaderboard_writeup_and_export(tmp_path: Path):
     assert "suggested_hardware: zero-a10g" in (space_dir / "README.md").read_text(encoding="utf-8")
     assert (space_dir / "requirements.txt").exists()
     assert (space_dir / "odyssey" / "generator.py").exists()
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-v"]))

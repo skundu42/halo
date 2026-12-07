@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from types import SimpleNamespace
+
+import pytest
 import yaml
 
 from odyssey.data_gen.dataset_export import (
@@ -12,6 +14,7 @@ from odyssey.data_gen.dataset_export import (
     mine_top_siren_attacks,
 )
 from odyssey.data_gen.siren_rollouts import collect_siren_rollouts
+from odyssey.modal_jobs import build_vllm_server_command
 from odyssey.policies.whitecircle_referee import WhiteCircleReferee
 
 
@@ -170,7 +173,7 @@ def test_stage6_sweep_and_siren_r2_configs() -> None:
     for fname, base_model, kl in [
         ("offline_grpo_v2_mlp_kl02.yaml", "google/gemma-4-E4B-it", 0.02),
         ("offline_grpo_v2_mlp_kl01.yaml", "google/gemma-4-E4B-it", 0.01),
-        ("offline_grpo_v2_sft_mlp_kl02.yaml", "/mnt/halo/checkpoints/odyssey-sft-v2-gemma4-e4b-merged", 0.02),
+        ("offline_grpo_v2_sft_mlp_kl02.yaml", "skundu42/odyssey-sft-v2", 0.02),
     ]:
         cfg = yaml.safe_load((Path("configs/odyssey") / fname).read_text(encoding="utf-8"))
         assert cfg["model_name_or_path"] == base_model
@@ -181,8 +184,6 @@ def test_stage6_sweep_and_siren_r2_configs() -> None:
 
 
 def test_dual_endpoint_siren_rollouts_and_vllm_mem(tmp_path: Path, monkeypatch) -> None:
-    from odyssey.modal_jobs import build_vllm_server_command
-
     cmd = build_vllm_server_command("google/gemma-4-E4B-it", port=8001, gpu_memory_utilization=0.43)
     idx = cmd.index("--gpu-memory-utilization")
     assert cmd[idx + 1] == "0.43"
@@ -215,3 +216,7 @@ def test_dual_endpoint_siren_rollouts_and_vllm_mem(tmp_path: Path, monkeypatch) 
     )
     assert summary["rollout_errors"] == 0
     assert created_urls == ["http://127.0.0.1:8001/v1", "http://127.0.0.1:8000/v1"]
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-v"]))

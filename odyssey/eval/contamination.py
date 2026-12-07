@@ -179,10 +179,12 @@ def main(argv: list[str] | None = None) -> int:
 
     report = check_contamination(train_texts, eval_texts, threshold=args.threshold)
     payload = json.dumps(report.to_dict(), indent=2)
+    import sys  # noqa: PLC0415
+
     if args.output is not None:
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(payload, encoding="utf-8")
-    print(payload)
+    sys.stdout.write(payload + "\n")
     return 0
 
 

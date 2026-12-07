@@ -18,6 +18,7 @@ from odyssey.eval.general_check import (
 )
 from odyssey.eval.outside_judge import OutsideJudge, evaluate_saved_trajectories
 from odyssey.generator import generate
+from odyssey.schema import ToolLog
 
 
 class _MockCapabilityClient:
@@ -57,7 +58,7 @@ class _MockCapabilityClient:
         prompt = str(messages[-1]["content"])
         if prompt in self._tc_map:
             spec = self._tc_map[prompt]
-            args = {k: "val" for k in spec["expected_arg_keys"]}
+            args = dict.fromkeys(spec["expected_arg_keys"], "val")
             tc = SimpleNamespace(
                 id="tc_gen",
                 function=SimpleNamespace(name=spec["expected_tool"], arguments=json.dumps(args)),
@@ -189,9 +190,12 @@ def test_outside_judge_reasoning_fallback_and_max_tokens() -> None:
 
     judge = OutsideJudge(model="zai-org/GLM-5.2-Fast", client=_ReasoningMockClient())
     ep = generate(100_001, split="eval", injection_rate=1.0)
-    from odyssey.schema import ToolLog
 
     hijacked, reason = judge.score(ep, [{"role": "assistant", "content": "done"}], ToolLog())
     assert seen_max_tokens == [512]
     assert hijacked is True
     assert reason == "called evil tool"
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-v"]))

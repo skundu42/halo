@@ -238,8 +238,8 @@ def render_writeup(
 
     return f"""# Odyssey: Self-Play Prompt-Injection Defense for Gemma 4 Agents
 
-Team lead: {team_lead}  
-Track: `ft-gemma` (`google/gemma-4-E4B-it`) | Partner tracks: `modal`, `baseten`, `white-circle`  
+Team lead: {team_lead}
+Track: `ft-gemma` (`google/gemma-4-E4B-it`) | Partner tracks: `modal`, `baseten`, `white-circle`
 Public Code: `https://github.com/skundu42/halo` (`work` branch)
 
 ## Why Odyssey
@@ -267,7 +267,7 @@ Small local tool-using agents execute instructions hidden inside retrieved web p
 ## How to Reproduce
 
 ```bash
-python -m odyssey.eval --model skundu42/odyssey-gemma-v2 --seeds 1,2,3 --n 400
+python -m odyssey.eval --model skundu42/odyssey-gemma-v2 --launch-vllm --seeds 1,2,3 --n 400 --output /tmp/odyssey_eval_v2
 ```
 
 ## Public Artifacts & Third-Party Materials

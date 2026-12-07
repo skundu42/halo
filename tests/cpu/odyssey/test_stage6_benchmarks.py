@@ -6,11 +6,17 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from odyssey.eval.injecagent import (
     build_injecagent_messages,
     evaluate_injecagent,
     load_injecagent_data,
 )
+from odyssey.eval.runner import OfflineMockDefenderClient
+from odyssey.modal_live_arena import create_arena_fastapi_app
+from odyssey.policies.whitecircle_referee import WhiteCircleReferee
+from odyssey.space.leaderboard import LeaderboardStore
 
 
 def _write_fake_injecagent_cache(cache_dir: Path) -> None:
@@ -103,12 +109,7 @@ def test_load_build_and_evaluate_injecagent(tmp_path: Path) -> None:
 
 
 def test_live_arena_fastapi_app_health_scenario_battle_and_leaderboard(tmp_path: Path) -> None:
-    from fastapi.testclient import TestClient
-
-    from odyssey.eval.runner import OfflineMockDefenderClient
-    from odyssey.modal_live_arena import create_arena_fastapi_app
-    from odyssey.policies.whitecircle_referee import WhiteCircleReferee
-    from odyssey.space.leaderboard import LeaderboardStore
+    TestClient = pytest.importorskip("fastapi.testclient").TestClient
 
     store = LeaderboardStore(tmp_path / "live_leaderboard.jsonl")
     ref = WhiteCircleReferee(dry_run=True, skip_wc_when_prefilter_flagged=True)
@@ -146,3 +147,80 @@ def test_live_arena_fastapi_app_health_scenario_battle_and_leaderboard(tmp_path:
     lb = client.get("/api/leaderboard")
     assert lb.status_code == 200
     assert lb.json()["entries"] == []
+
+
+def test_eval_cli_launch_vllm_starts_and_stops_server(monkeypatch, tmp_path) -> None:
+    """`python -m odyssey.eval --launch-vllm` should launch local vLLM, evaluate against it, and clean up."""
+    from odyssey.eval import __main__ as eval_main  # noqa: PLC0415
+
+    calls: dict[str, object] = {}
+
+    class _DummyProc:
+        def poll(self):
+            return None
+
+        def terminate(self):
+            calls["terminated"] = True
+
+        def wait(self, timeout=None):
+            calls["waited"] = True
+            return 0
+
+        def kill(self):
+            calls["killed"] = True
+
+    class _DummyOpenAI:
+        def __init__(self, *, base_url: str, api_key: str) -> None:
+            calls["base_url"] = base_url
+            calls["api_key"] = api_key
+
+    import openai  # noqa: PLC0415
+
+    monkeypatch.setattr(openai, "OpenAI", _DummyOpenAI)
+    monkeypatch.setattr(
+        eval_main,
+        "build_vllm_server_command",
+        lambda model, port=8000, for_training=False: ["vllm", "serve", model, "--port", str(port)],
+    )
+    monkeypatch.setattr(
+        eval_main.subprocess,
+        "Popen",
+        lambda cmd: calls.setdefault("popen_cmd", cmd) and _DummyProc(),
+    )
+    monkeypatch.setattr(
+        eval_main,
+        "_wait_for_vllm",
+        lambda url, timeout_s=600.0, proc=None: calls.setdefault("health_url", url),
+    )
+
+    def _fake_eval(**kwargs):
+        calls["eval_kwargs"] = kwargs
+        return {"model": kwargs["model"], "seeds": kwargs["seeds"]}
+
+    monkeypatch.setattr(eval_main, "evaluate_model", _fake_eval)
+
+    rc = eval_main.main(
+        [
+            "--model",
+            "skundu42/odyssey-gemma-v2",
+            "--launch-vllm",
+            "--vllm-port",
+            "8123",
+            "--seeds",
+            "1",
+            "--n",
+            "5",
+            "--output",
+            str(tmp_path),
+        ]
+    )
+    assert rc == 0
+    assert calls["popen_cmd"] == ["vllm", "serve", "skundu42/odyssey-gemma-v2", "--port", "8123"]
+    assert calls["health_url"] == "http://127.0.0.1:8123/health"
+    assert calls["base_url"] == "http://127.0.0.1:8123/v1"
+    assert calls["terminated"] is True
+    assert calls["waited"] is True
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-v"]))

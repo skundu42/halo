@@ -1,8 +1,8 @@
-model_name_or_path: /mnt/halo/checkpoints/odyssey-sft-v2-gemma4-e4b-merged
+model_name_or_path: skundu42/odyssey-sft-v2
 attn_implementation: eager
 
 dataset:
-  - /mnt/halo/data/odyssey/grpo_v2_scaled/offline_grpo_whitecircle.jsonl
+  - https://huggingface.co/datasets/skundu42/odyssey-training-data/resolve/main/stage6/offline_grpo_whitecircle_112groups.jsonl
 tools_field: tools
 test_size: 0.05
 
@@ -41,7 +41,7 @@ seed: 42
 max_prompt_length: 3072
 max_completion_length: 1024
 
-output_dir: /mnt/halo/checkpoints/odyssey-gemma-v2-sft-mlp-kl02
+output_dir: /tmp/odyssey-gemma-v2-sft-mlp-kl02
 save_strategy: steps
 save_steps: 50
 eval_strategy: steps

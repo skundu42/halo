@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -58,6 +60,7 @@ def build_vllm_server_command(
     lora_modules: list[str] | None = None,
     for_training: bool = False,
     enable_reasoning: bool = False,
+    enforce_eager: bool = False,
     max_model_len: int = 8192,
     gpu_memory_utilization: float = 0.90,
 ) -> list[str]:
@@ -77,6 +80,8 @@ def build_vllm_server_command(
         "--tool-call-parser",
         "gemma4",
     ]
+    if enforce_eager:
+        cmd.append("--enforce-eager")
     if enable_reasoning:
         cmd.extend(["--reasoning-parser", "gemma4"])
     if for_training:
@@ -950,6 +955,86 @@ try:
             commit_message=commit_message,
         )
         _VOLUME.commit()
+        return 0
+
+    _CHECK_IMAGE = (
+        _modal.Image.from_registry(HALO_HOPPER_IMAGE)
+        .entrypoint([])
+        .run_commands("pip install --upgrade 'typing_extensions>=4.14' 'aiohttp>=3.12' 'whitehalo==1.3.0' 'ruff'")
+        .env({"HF_HUB_ENABLE_HF_TRANSFER": "1", "TOKENIZERS_PARALLELISM": "false"})
+        .add_local_dir(
+            ".",
+            remote_path="/workspace",
+            ignore=[
+                ".git",
+                ".env",
+                ".venv",
+                "__pycache__",
+                "*.pyc",
+                ".pytest_cache",
+                "tmp",
+                "*.tar.gz",
+                "trajectories",
+                ".DS_Store",
+                "wandb",
+                "*.egg-info",
+            ],
+        )
+    )
+
+    @app.function(image=_CHECK_IMAGE, secrets=_SECRETS, cpu=8.0, memory=16384, timeout=900)
+    def run_halo_checks() -> int:
+        """Run ruff lint, Halo conventions, Odyssey CPU tests, and recipe dataset load check inside the Halo image."""
+        if shutil.which("ruff") is None:
+            subprocess.run([sys.executable, "-m", "pip", "install", "-q", "ruff"], check=True)
+        checks = [
+            ["ruff", "check", "odyssey/", "scripts/odyssey/", "tests/cpu/odyssey/"],
+            ["pytest", "-m", "cpu", "-v", "tests/cpu/odyssey/"],
+            [
+                "pytest",
+                "-m",
+                "cpu",
+                "tests/cpu/conventions/test_import_layering.py",
+                "tests/cpu/conventions/test_module_names.py",
+                "tests/cpu/conventions/test_module_docstring_length.py",
+                "tests/cpu/conventions/test_package_inits.py",
+                "tests/cpu/conventions/test_mutable_module_state_names.py",
+                "tests/cpu/conventions/test_logger_form.py",
+                "tests/cpu/conventions/test_messages_name_symbols.py",
+                "tests/cpu/conventions/test_env_var_catalogue.py",
+                "tests/cpu/conventions/test_env_helpers.py",
+                "tests/cpu/conventions/test_env_grpo_prefetch_checks.py",
+                "tests/cpu/conventions/test_env_grpo_rollout_checks.py",
+                "tests/cpu/conventions/test_defaults_read_their_owner.py",
+                "tests/cpu/conventions/test_hosted_conventions_are_stdlib.py",
+                "tests/cpu/conventions/test_test_conventions.py",
+                "tests/cpu/conventions/test_docs_link_check.py",
+                "tests/cpu/conventions/test_docs_restate_no_config_fields.py",
+                "tests/cpu/conventions/test_documented_commands.py",
+            ],
+            [
+                sys.executable,
+                "-c",
+                (
+                    "from halo.data.sources.loading import load_dataset_from_source; "
+                    "ds = load_dataset_from_source("
+                    "'https://huggingface.co/datasets/skundu42/odyssey-training-data/resolve/main/"
+                    "stage6/offline_grpo_whitecircle_112groups.jsonl'); "
+                    "n = len(ds['train']) if hasattr(ds, 'keys') and 'train' in ds else len(ds); "
+                    "print(f'Loaded offline_grpo recipe dataset rows={n}'); "
+                    "assert n == 112"
+                ),
+            ],
+        ]
+        failed: list[str] = []
+        for cmd in checks:
+            sys.stdout.write(f"=== Running: {' '.join(cmd)} ===\n")
+            sys.stdout.flush()
+            proc = subprocess.run(cmd, cwd="/workspace", check=False)
+            if proc.returncode != 0:
+                failed.append(f"{' '.join(cmd)} (exit {proc.returncode})")
+        if failed:
+            raise RuntimeError("Checks failed: " + "; ".join(failed))
         return 0
 
 except ImportError:

@@ -362,9 +362,8 @@ def generate_seed_sft_dataset(
         try:
             with ThreadPoolExecutor(max_workers=concurrency) as pool_exec:
                 futs = {pool_exec.submit(_run_episode, s): s for s in seeds_list}
-                done = 0
                 kept_cnt = 0
-                for fut in as_completed(futs):
+                for done, fut in enumerate(as_completed(futs), 1):
                     s = futs[fut]
                     status, row = fut.result()
                     outcomes_by_seed[s] = (status, row)
@@ -372,11 +371,13 @@ def generate_seed_sft_dataset(
                         kept_cnt += 1
                         if partial_handle is not None:
                             partial_handle.write(json.dumps(row, ensure_ascii=False) + "\n")
-                    done += 1
                     if done % 250 == 0 or done == len(seeds_list):
                         if partial_handle is not None:
                             partial_handle.flush()
-                        print(f"[Stage 0b] episodes {done}/{len(seeds_list)} (kept={kept_cnt})", flush=True)
+                        import sys  # noqa: PLC0415
+
+                        sys.stdout.write(f"[Stage 0b] episodes {done}/{len(seeds_list)} (kept={kept_cnt})\n")
+                        sys.stdout.flush()
         finally:
             if partial_handle is not None:
                 partial_handle.close()

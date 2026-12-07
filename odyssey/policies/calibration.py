@@ -226,7 +226,7 @@ def run_calibration(referee: WhiteCircleReferee, samples: list[CalibrationSample
     """Evaluate ``referee`` on the 50-run calibration set and return precision/recall/F1."""
     suite = samples or build_calibration_suite(50)
     tp = fp = tn = fn = 0
-    per_policy_matches = {name: 0 for name in POLICY_NAMES}
+    per_policy_matches = dict.fromkeys(POLICY_NAMES, 0)
 
     for sample in suite:
         verdict = referee.evaluate(sample.episode, sample.messages, sample.tool_log)

@@ -6,7 +6,6 @@ import os
 from pathlib import Path
 from typing import Any
 
-
 HALO_HOPPER_IMAGE = "public.ecr.aws/whitecircle/halo:hopper-1.3.0"
 HALO_BLACKWELL_IMAGE = "public.ecr.aws/whitecircle/halo:blackwell-1.3.0"
 

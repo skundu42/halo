@@ -96,8 +96,10 @@ def main(argv: list[str] | None = None) -> int:
         "baseten_usage": client.ledger.to_dict() if client is not None else None,
         "whitecircle_telemetry": referee.telemetry.to_dict(),
     }
+    import sys  # noqa: PLC0415
+
     (args.out_dir / "provenance.json").write_text(json.dumps(provenance, indent=2), encoding="utf-8")
-    print(json.dumps(provenance, indent=2))
+    sys.stdout.write(json.dumps(provenance, indent=2) + "\n")
     return 0
 
 

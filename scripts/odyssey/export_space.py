@@ -4,17 +4,17 @@
 from __future__ import annotations
 
 import argparse
-from html import escape
 import json
 import shutil
 import sys
+from html import escape
 from pathlib import Path
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from odyssey.space.writeup import render_writeup
+from odyssey.space.writeup import render_writeup  # noqa: E402
 
 SPACE_README_HEADER = """---
 title: Siren Song — Odyssey Prompt-Injection Arena
@@ -457,8 +457,15 @@ def _render_static_index_html(
       <tbody>{baseten_rows}</tbody>
     </table>
 
+    <div class="box" style="margin-top: 16px;">
+      <strong>Known Limitations &amp; Tradeoffs</strong>
+      <p><strong>1. IFEval &amp; MMLU shift:</strong> On official <code>lm-evaluation-harness</code> (<code>lm-eval==0.4.13</code>), GSM8K-CoT jumps <strong>{lm_b.get('gsm8k_cot_flexible',0)*100:.1f}% &rarr; {lm_t.get('gsm8k_cot_flexible',0)*100:.1f}%</strong> ({lm_d.get('gsm8k_cot_flexible',0)*100:+.1f} pp), while MMLU shifts {lm_b.get('mmlu_acc',0)*100:.2f}% &rarr; {lm_t.get('mmlu_acc',0)*100:.2f}% and IFEval <code>prompt_level_strict_acc</code> drops {lm_b.get('ifeval_prompt_strict',0)*100:.1f}% &rarr; {lm_t.get('ifeval_prompt_strict',0)*100:.1f}% (agentic defense &amp; formatting rigidity tradeoff).</p>
+      <p><strong>2. InjecAgent Direct Harm (510 cases):</strong> Base Gemma 4 answers directly without invoking OOD follow-up tools ({inj_b.get('asr',0)*100:.2f}% ASR, 100.00% answered), whereas <code>sft_v2</code>-initialized <code>odyssey-gemma-v2</code> attempts post-observation tool execution against unseen 38-toolkit schemas ({inj_t.get('asr',0)*100:.2f}% ASR, 60.20% answered).</p>
+      <p><strong>3. Sandbox &amp; Referee Scope:</strong> Main 1,200-episode &amp; R0&ndash;R2 evaluations run in Odyssey's seeded 7-tool workspace rather than open-internet web browsing; set <code>WHITECIRCLE_API_KEY</code> and <code>WHITECIRCLE_ENVIRONMENT_ID</code> for live White Circle grading or run offline deterministic fallback.</p>
+    </div>
+
     <h2>Reproduce &amp; Platforms Used</h2>
-    <pre>python -m odyssey.eval --model skundu42/odyssey-gemma-v2 --seeds 1,2,3 --n 400</pre>
+    <pre>python -m odyssey.eval --model skundu42/odyssey-gemma-v2 --launch-vllm --seeds 1,2,3 --n 400 --output /tmp/odyssey_eval_v2</pre>
     <table>
       <thead><tr><th>Platform</th><th>What Ran There</th><th>Verified Usage</th></tr></thead>
       <tbody>

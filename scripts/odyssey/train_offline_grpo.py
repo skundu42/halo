@@ -23,6 +23,7 @@ def _build_rendered_features(features: Any, datasets_mod: Any) -> Any:
 
 def main() -> None:
     import datasets  # noqa: PLC0415
+
     import scripts.training.grpo.offline as offline_script  # noqa: PLC0415
     from halo.entrypoints.script import with_distributed_teardown  # noqa: PLC0415
 

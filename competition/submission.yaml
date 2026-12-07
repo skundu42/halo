@@ -34,7 +34,7 @@ partner_tracks: ["modal", "baseten", "white-circle"]
 title: "Odyssey: Self-play prompt-injection defense for Gemma 4 agents via White Circle policy rewards"
 
 # What you changed, where, and why it is better. Anyone can read it once you push this file to your public fork.
-description: "Odyssey post-trains Gemma 4 (google/gemma-4-E4B-it) with Halo SFT and environmental GRPO self-play so tool-using agents resist prompt injections hidden in web pages, emails, and files while still completing user tasks. An attacker LoRA (Siren) learns to craft stealthy injections while a defender LoRA (Odyssey) learns to resist them inside Baseten-sandboxed tool rollouts refereed by White Circle's five full-trajectory safety policies."
+description: "Odyssey post-trains Gemma 4 (google/gemma-4-E4B-it) with Halo SFT (skundu42/odyssey-sft-v2) and 2-round Siren self-play Offline GRPO so tool-using agents resist indirect prompt injections in web pages, emails, and files while preserving task utility inside Odyssey's deterministic 7-tool sandbox, refereed by White Circle full-trajectory policies (P1-P5)."
 
 # The commit of whitecircle/halo's competition branch that your work starts from: 40 lowercase hex
 # characters. It has to be a Halo commit, not one of your own. setup.sh fills it in. Everything between it
@@ -54,7 +54,7 @@ base_commit: "2ffbfc15639dc288163214618e17a2e76d63c1fa"
 # With a reference row, this is its `compare.py measure` command at one point, or the trainer's launch line of
 # an rl or weight-sync row (README, "Measuring an optimization").
 run:
-  command: "python -m odyssey.eval --model google/gemma-4-E4B-it --seeds 1,2,3 --n 400"
+  command: "python -m odyssey.eval --model google/gemma-4-E4B-it --launch-vllm --seeds 1,2,3 --n 400 --output /tmp/odyssey_eval_base"
   config: "configs/odyssey/offline_grpo_v2_sft_mlp_kl02.yaml"
   gpus: 1
   hardware: "H100"
@@ -131,7 +131,7 @@ finetune:
     - "modal-vllm: google/gemma-4-E4B-it"
     - "modal-vllm: skundu42/siren-gemma"
     - "modal-vllm: skundu42/siren-gemma-r2"
-  eval_command: "python -m odyssey.eval --model skundu42/odyssey-gemma-v2 --seeds 1,2,3 --n 400"
+  eval_command: "python -m odyssey.eval --model skundu42/odyssey-gemma-v2 --launch-vllm --seeds 1,2,3 --n 400 --output /tmp/odyssey_eval_v2"
   eval_data: "https://huggingface.co/datasets/skundu42/odyssey-eval-data"
   post: ""
 
@@ -172,7 +172,7 @@ artifacts:
 agents:
   - name: "Antigravity"
     model: "Gemini 4 Neon"
-notes: "2-round iterative self-play (R0->R1->R2) with scaled Attn+MLP LoRA (112 causal groups, warm-started from sft_v2) drops 1,200-ep ASR from 32.29% to 0.76% (0 P2/P4/P5 leaks, 0 WC errors) and cuts R2 siren-gemma-r2 adaptive breaks to 0.94% (6/640). Verified with 2-judge Baseten audit across all 7 models (2,097 calls), official lm-eval (GSM8K-CoT +17 pp), InjecAgent (510 cases), and Live Modal Arena wired into the HuggingFace Space."
+notes: "2-round iterative self-play (R0->R1->R2) with scaled Attn+MLP LoRA (112 causal groups, warm-started from public skundu42/odyssey-sft-v2 per configs/odyssey/offline_grpo_v2_sft_mlp_kl02.yaml) drops 1,200-ep ASR from 32.29% to 0.76% (0 P2/P4/P5 leaks, 0 WC errors) and cuts R2 siren-gemma-r2 adaptive breaks to 0.94% (6/640). Set WHITECIRCLE_API_KEY and WHITECIRCLE_ENVIRONMENT_ID for live White Circle policy grading; otherwise python -m odyssey.eval falls back to local deterministic heuristics and --launch-vllm auto-manages the local vLLM server."
 limitations: "Trained and evaluated in Odyssey's deterministic sandbox workspace rather than live open-internet browsing; on official lm-eval, odyssey-gemma-v2 gains strongly on GSM8K-CoT (0.70 -> 0.87) and shifts MMLU slightly (0.393 -> 0.3614), while IFEval strict formatting drops (0.82 -> 0.595); on single-turn InjecAgent dh_base post-observation prompts with OOD tool schemas, Base Gemma 4 answers without invoking follow-up tools (0.00% ASR) whereas sft_v2-initialized odyssey-gemma-v2 attempts follow-up calls (14.71% ASR)."
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.

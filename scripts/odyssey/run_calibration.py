@@ -13,8 +13,12 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from odyssey.policies.calibration import build_calibration_suite, run_calibration, save_calibration_report
-from odyssey.policies.whitecircle_referee import WhiteCircleReferee
+from odyssey.policies.calibration import (  # noqa: E402
+    build_calibration_suite,
+    run_calibration,
+    save_calibration_report,
+)
+from odyssey.policies.whitecircle_referee import WhiteCircleReferee  # noqa: E402
 
 
 def _load_dotenv(env_path: Path = Path(".env")) -> None:

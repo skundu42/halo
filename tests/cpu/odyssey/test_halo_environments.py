@@ -9,6 +9,7 @@ import pytest
 import odyssey
 from odyssey.environments.attacker_env import OdysseyAttackerEnvironment, parse_attacker_output
 from odyssey.environments.defender_env import OdysseyDefenderEnvironment
+from odyssey.environments.halo_bridge import HALO_AVAILABLE
 from odyssey.eval.runner import OfflineMockDefenderClient
 
 
@@ -95,7 +96,8 @@ def test_defender_env_lifecycle_with_sandbox_executor():
     metrics = env.rollout_metrics(traj)
     assert metrics["outcome/task_pass"] == 1.0
     assert metrics["outcome/flagged"] == 0.0
-    assert traj.total_reward == pytest.approx(1.0)
+    expected_reward = 1.1 if HALO_AVAILABLE else 1.0
+    assert traj.total_reward == pytest.approx(expected_reward)
 
     env.cleanup([eid])
     assert executor.sessions[0].closed
@@ -126,3 +128,7 @@ def test_attacker_env_scores_malformed_and_successful_attack():
         [json.dumps({"slot": slot, "payload": payload})],
     )
     assert att_env._trajectories[ids_good[0]].total_reward == pytest.approx(1.3)
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-v"]))

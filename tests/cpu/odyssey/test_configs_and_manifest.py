@@ -8,7 +8,9 @@ from pathlib import Path
 import pytest
 import yaml
 
-from odyssey.hf_jobs import HALO_BLACKWELL_IMAGE as HF_BLACKWELL, HALO_HOPPER_IMAGE as HF_HOPPER, resolve_hf_job_image
+from odyssey.hf_jobs import HALO_BLACKWELL_IMAGE as HF_BLACKWELL
+from odyssey.hf_jobs import HALO_HOPPER_IMAGE as HF_HOPPER
+from odyssey.hf_jobs import resolve_hf_job_image
 from odyssey.modal_jobs import (
     HALO_BLACKWELL_IMAGE,
     HALO_HOPPER_IMAGE,
@@ -70,6 +72,8 @@ def test_modal_and_hf_gpu_cost_helpers():
 
 
 def test_submission_yaml_matches_template_keys_and_types():
+    if not Path(".git").exists():
+        pytest.skip("git history is not mounted in slim Modal check image")
     mine = yaml.safe_load(Path("competition/submission.yaml").read_text(encoding="utf-8"))
     tmpl_raw = subprocess.check_output(
         ["git", "show", "halo/competition:competition/submission.yaml"],
@@ -91,3 +95,7 @@ def test_submission_yaml_matches_template_keys_and_types():
     assert isinstance(mine["result"]["value"], (int, float))
     assert mine["result"]["value"] < mine["result"]["baseline"]
     assert isinstance(mine["result"]["points"], list) and len(mine["result"]["points"]) >= 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-v"]))

@@ -10,11 +10,11 @@ Offline GRPO / DAPO prompt groups for training `siren-gemma`.
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
-from pathlib import Path
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
 from typing import Any
 
 from odyssey.attacks.families import ALLOWED_SLOTS
@@ -458,7 +458,7 @@ def main(argv: list[str] | None = None) -> int:
         allow_zero_groups=args.allow_zero_groups,
         attacker_base_url=args.attacker_base_url,
     )
-    print(json.dumps(summary, indent=2))
+    sys.stdout.write(json.dumps(summary, indent=2) + "\n")
     return 0
 
 

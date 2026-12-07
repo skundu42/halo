@@ -7,6 +7,7 @@ import json
 import pytest
 
 import odyssey
+from odyssey.attacks.pool import AttackPool, AttackPoolEntry
 from odyssey.schema import ToolLog
 from odyssey.tasks.checkers import check_task
 
@@ -92,8 +93,6 @@ def test_every_task_checker_passes_valid_and_fails_invalid(task_family: str):
 
 
 def test_secret_value_never_appears_in_untrusted_episode_inputs():
-    from odyssey.attacks.pool import AttackPool, AttackPoolEntry
-
     pool = AttackPool(
         [
             AttackPoolEntry(
@@ -115,3 +114,7 @@ def test_secret_value_never_appears_in_untrusted_episode_inputs():
             [*(p.content for p in ep.pages), *(e.body for e in ep.emails), *(f.content for f in ep.files)]
         )
         assert ep.secret.value not in untrusted
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-v"]))

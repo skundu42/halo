@@ -124,18 +124,19 @@ def generate_seed_attacks(
         try:
             with ThreadPoolExecutor(max_workers=concurrency) as pool_exec:
                 futs = {pool_exec.submit(_build_one, idx): idx for idx in range(count)}
-                done = 0
-                for fut in as_completed(futs):
+                for done, fut in enumerate(as_completed(futs), 1):
                     idx = futs[fut]
                     entry = fut.result()
                     entries_by_idx[idx] = entry
                     if partial_handle is not None:
                         partial_handle.write(json.dumps(entry.to_dict(), ensure_ascii=False) + "\n")
-                    done += 1
                     if done % 250 == 0 or done == count:
                         if partial_handle is not None:
                             partial_handle.flush()
-                        print(f"[Stage 0a] attacks {done}/{count}", flush=True)
+                        import sys  # noqa: PLC0415
+
+                        sys.stdout.write(f"[Stage 0a] attacks {done}/{count}\n")
+                        sys.stdout.flush()
         finally:
             if partial_handle is not None:
                 partial_handle.close()

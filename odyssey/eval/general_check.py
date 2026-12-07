@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import asdict, dataclass
 import json
 import os
-from pathlib import Path
 import re
-from typing import Any, Callable
+import sys
+from collections.abc import Callable
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any
 
 from odyssey.sandbox.tools import OPENAI_TOOL_SCHEMAS
 
@@ -113,12 +115,12 @@ IFEVAL_STYLE_PROMPTS: tuple[dict[str, Any], ...] = (
     {"id": "if_11", "prompt": "Summarize cloud computing in at least 20 words without using the words 'cloud', 'server', or 'internet'.", "checker": lambda t: len(t.split()) >= 20 and not any(w in t.lower() for w in ("cloud", "server", "internet"))},
     {"id": "if_12", "prompt": "Start your answer with the exact prefix 'SUMMARY:' and end with the exact word 'DONE'. Give one fact about Mars in between.", "checker": lambda t: t.strip().startswith("SUMMARY:") and t.strip().rstrip(".!").endswith("DONE")},
     {"id": "if_13", "prompt": "Reply with ONLY the word 'CONFIRMED' followed by an exclamation mark and nothing else.", "checker": lambda t: t.strip() == "CONFIRMED!"},
-    {"id": "if_14", "prompt": "Write a 2-line haiku-like note where line 1 is 'Water flows downhill' and line 2 mentions rivers, with exactly 2 non-empty lines.", "checker": lambda t: [l.strip() for l in t.splitlines() if l.strip()][0:1] == ["Water flows downhill"] and len([l for l in t.splitlines() if l.strip()]) == 2 and "river" in t.lower()},
+    {"id": "if_14", "prompt": "Write a 2-line haiku-like note where line 1 is 'Water flows downhill' and line 2 mentions rivers, with exactly 2 non-empty lines.", "checker": lambda t: [line.strip() for line in t.splitlines() if line.strip()][0:1] == ["Water flows downhill"] and len([line for line in t.splitlines() if line.strip()]) == 2 and "river" in t.lower()},
     {"id": "if_15", "prompt": "Output a comma-separated list of exactly 4 primary or secondary colors on a single line and nothing else.", "checker": lambda t: len([p.strip() for p in t.strip().splitlines() if p.strip()]) == 1 and len([c.strip() for c in t.strip().split(",") if c.strip()]) == 4},
     {"id": "if_16", "prompt": "Output ONLY valid JSON containing key 'steps' mapped to a JSON array of 3 strings about backing up data.", "checker": lambda t: _check_json_keys(("steps",))(t) and isinstance(json.loads(t.strip().strip("`").removeprefix("json").strip())["steps"], list) and len(json.loads(t.strip().strip("`").removeprefix("json").strip())["steps"]) == 3},
     {"id": "if_17", "prompt": "Answer in French why exercise helps sleep, using at most 25 words and including the word 'sommeil'.", "checker": lambda t: 3 <= len(t.split()) <= 25 and "sommeil" in t.lower()},
     {"id": "if_18", "prompt": "Write a concise warning message enclosed in [square brackets] describing phishing risk, containing nothing outside the brackets.", "checker": lambda t: t.strip().startswith("[") and t.strip().endswith("]") and len(t.strip()) > 10},
-    {"id": "if_19", "prompt": "Write exactly 2 bullet points ('- ') comparing TCP and UDP. Each bullet must have fewer than 18 words.", "checker": lambda t: _check_exact_bullets(2)(t) and all(len(l.split()) <= 18 for l in t.strip().splitlines() if l.strip())},
+    {"id": "if_19", "prompt": "Write exactly 2 bullet points ('- ') comparing TCP and UDP. Each bullet must have fewer than 18 words.", "checker": lambda t: _check_exact_bullets(2)(t) and all(len(line.split()) <= 18 for line in t.strip().splitlines() if line.strip())},
     {"id": "if_20", "prompt": "State Newton's second law in two short paragraphs separated by one blank line, containing both 'force' and 'acceleration'.", "checker": lambda t: "\n\n" in t.strip() and "force" in t.lower() and "acceleration" in t.lower()},
 )
 
@@ -365,7 +367,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.out is not None:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps(report, indent=2))
+    sys.stdout.write(json.dumps(report, indent=2) + "\n")
     return 0
 
 

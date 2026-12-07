@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
@@ -194,6 +195,9 @@ except Exception:
         def get_tools_schema(self) -> list[dict[str, Any]]:
             return self.registry.to_openai_tools()
 
+        def _reset_single(self, prompt: str | list[dict[str, str]], context: dict[str, Any] | None = None) -> Trajectory:
+            return self._init_trajectory(prompt, context, system_prompt=self.system_prompt)
+
         @contextmanager
         def _episode_binding(self, trajectory: Trajectory):
             yield
@@ -210,8 +214,6 @@ except Exception:
                 name = str(fn.get("name", ""))
                 args = fn.get("arguments", {})
                 if isinstance(args, str):
-                    import json
-
                     args = json.loads(args) if args.strip() else {}
                 tool = self.registry.get(name)
                 out = str(tool.handler(**args)) if tool and tool.handler else f"Error: unknown tool {name!r}"

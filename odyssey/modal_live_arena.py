@@ -1,10 +1,11 @@
 """Modal live inference & grading arena backing the interactive Siren Song HuggingFace Space."""
 
-from dataclasses import asdict
 import os
-from pathlib import Path
 import subprocess
-from typing import Any, Callable, Optional
+from collections.abc import Callable
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any
 
 from odyssey.attacks.families import ALLOWED_SLOTS
 from odyssey.generator import generate
@@ -46,7 +47,7 @@ def create_arena_fastapi_app(
     base_model: str = BASE_ARENA_MODEL,
     odyssey_model: str = ODYSSEY_ARENA_MODEL,
     odyssey_display_model: str = ODYSSEY_ARENA_DISPLAY_MODEL,
-    on_record_fn: Optional[Callable[[], None]] = None,
+    on_record_fn: Callable[[], None] | None = None,
 ) -> Any:
     """Build the FastAPI ASGI app for side-by-side live Base Gemma 4 vs Odyssey-v2 battles."""
     from fastapi import FastAPI, HTTPException  # noqa: PLC0415
@@ -187,6 +188,7 @@ try:
                     port=8000,
                     for_training=False,
                     enable_reasoning=False,
+                    enforce_eager=True,
                     gpu_memory_utilization=0.38,
                 )
             )
@@ -197,6 +199,7 @@ try:
                     port=8001,
                     for_training=False,
                     enable_reasoning=False,
+                    enforce_eager=True,
                     gpu_memory_utilization=0.45,
                 )
             )
