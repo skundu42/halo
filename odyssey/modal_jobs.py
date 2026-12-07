@@ -87,7 +87,8 @@ def build_vllm_server_command(
             ]
         )
     if enable_lora:
-        cmd.extend(["--enable-lora", "--max-lora-rank", "64"])
+        max_loras = max(1, len(lora_modules or []))
+        cmd.extend(["--enable-lora", "--max-lora-rank", "64", "--max-loras", str(max_loras)])
         if lora_modules:
             cmd.append("--lora-modules")
             cmd.extend(lora_modules)
@@ -352,7 +353,7 @@ try:
         )
         vllm_proc = subprocess.Popen(vllm_cmd)
         try:
-            _wait_for_vllm("http://127.0.0.1:8000/health", timeout_s=420.0)
+            _wait_for_vllm("http://127.0.0.1:8000/health", timeout_s=600.0)
             target_model = served_model or (lora_spec.split("=", 1)[0] if lora_spec else model_path)
             cmd = [
                 "python3",
@@ -394,6 +395,91 @@ try:
         _VOLUME.commit()
         if rc != 0:
             raise RuntimeError(f"grpo_rollouts failed with exit code {rc}")
+        return rc
+
+    @app.function(
+        image=_VLLM_IMAGE,
+        gpu=_SELECTED_GPU,
+        volumes={"/mnt/halo": _VOLUME},
+        secrets=_SECRETS,
+        timeout=90 * 60,
+    )
+    def run_siren_rollouts(
+        model_path: str = "google/gemma-4-E4B-it",
+        defender_lora_spec: str = "defender=/mnt/halo/checkpoints/odyssey-grpo-v2-run-c-causal/checkpoint-184",
+        attacker_lora_spec: str = "",
+        prompts_path: str = "/mnt/halo/data/odyssey/grpo_attacker_train_v2.jsonl",
+        start_idx: int = 0,
+        num_prompts: int = 120,
+        num_generations: int = 8,
+        out_dir: str = "/mnt/halo/data/odyssey/siren_r1",
+        attacker_tag: str = "siren_base",
+        concurrency: int = 16,
+        attacker_temperature: float = 0.85,
+        allow_zero_groups: bool = False,
+    ) -> int:
+        _prepare_modal_dirs()
+        t0 = time.monotonic()
+        lora_modules = [spec for spec in (defender_lora_spec, attacker_lora_spec) if spec]
+        vllm_cmd = build_vllm_server_command(
+            model_path,
+            port=8000,
+            enable_lora=bool(lora_modules),
+            lora_modules=lora_modules or None,
+            for_training=False,
+            enable_reasoning=False,
+        )
+        vllm_proc = subprocess.Popen(vllm_cmd)
+        try:
+            _wait_for_vllm("http://127.0.0.1:8000/health", timeout_s=600.0)
+            defender_model = defender_lora_spec.split("=", 1)[0] if defender_lora_spec else model_path
+            attacker_model = attacker_lora_spec.split("=", 1)[0] if attacker_lora_spec else model_path
+            cmd = [
+                "python3",
+                "-u",
+                "-m",
+                "odyssey.data_gen.siren_rollouts",
+                "--prompts-path",
+                prompts_path,
+                "--out-dir",
+                out_dir,
+                "--base-url",
+                "http://127.0.0.1:8000/v1",
+                "--attacker-model",
+                attacker_model,
+                "--defender-model",
+                defender_model,
+                "--start-idx",
+                str(start_idx),
+                "--num-prompts",
+                str(num_prompts),
+                "--num-generations",
+                str(num_generations),
+                "--attacker-temperature",
+                str(attacker_temperature),
+                "--concurrency",
+                str(concurrency),
+            ]
+            if allow_zero_groups:
+                cmd.append("--allow-zero-groups")
+            proc = subprocess.run(cmd, check=False)
+            rc = proc.returncode
+        finally:
+            vllm_proc.terminate()
+            vllm_proc.wait(timeout=30)
+
+        _record_modal_usage(
+            ModalRunLog(
+                f"siren_rollouts_{attacker_tag}",
+                _SELECTED_GPU,
+                1,
+                round((time.monotonic() - t0) / 3600.0, 4),
+                rc,
+            )
+        )
+        _VOLUME.commit()
+        if rc != 0:
+            raise RuntimeError(f"siren_rollouts_{attacker_tag} failed with exit code {rc}")
         return rc
 
     @app.function(
@@ -452,7 +538,7 @@ try:
         t0 = time.monotonic()
         vllm_proc = subprocess.Popen(build_vllm_server_command(model_path, port=8000, for_training=False))
         try:
-            _wait_for_vllm("http://127.0.0.1:8000/health", timeout_s=420.0)
+            _wait_for_vllm("http://127.0.0.1:8000/health", timeout_s=600.0)
             cmd = [
                 "python3",
                 "-m",
@@ -507,7 +593,7 @@ try:
         )
         rc = 0
         try:
-            _wait_for_vllm("http://127.0.0.1:8000/health", timeout_s=420.0)
+            _wait_for_vllm("http://127.0.0.1:8000/health", timeout_s=600.0)
             targets = [(base_model, "base")] + [
                 (spec.split("=", 1)[0], spec.split("=", 1)[0]) for spec in specs_list
             ]
