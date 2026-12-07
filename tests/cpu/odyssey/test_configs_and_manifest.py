@@ -86,6 +86,8 @@ def test_submission_yaml_matches_template_keys_and_types():
     assert set(mine["partner_tracks"]) == {"modal", "baseten", "white-circle"}
     assert mine["extra"] == {"model": "google/gemma-4-E4B-it"}
     assert all(isinstance(v, str) for v in mine["extra"].values())
-    assert mine["final_review"] is False
-    assert mine["result"]["baseline"] is None
-    assert mine["result"]["value"] is None
+    assert isinstance(mine["final_review"], bool)
+    assert isinstance(mine["result"]["baseline"], (int, float))
+    assert isinstance(mine["result"]["value"], (int, float))
+    assert mine["result"]["value"] < mine["result"]["baseline"]
+    assert isinstance(mine["result"]["points"], list) and len(mine["result"]["points"]) >= 1
