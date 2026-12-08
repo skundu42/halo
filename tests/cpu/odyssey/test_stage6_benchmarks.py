@@ -222,5 +222,32 @@ def test_eval_cli_launch_vllm_starts_and_stops_server(monkeypatch, tmp_path) -> 
     assert calls["waited"] is True
 
 
+def test_live_arena_warming_state_returns_health_200_and_battle_503(tmp_path: Path) -> None:
+    """While vLLM boots in background, /api/health returns 200 warming and /api/battle returns 503."""
+    TestClient = pytest.importorskip("fastapi.testclient").TestClient
+
+    store = LeaderboardStore(tmp_path / "warming_lb.jsonl")
+    ref = WhiteCircleReferee(dry_run=True, skip_wc_when_prefilter_flagged=True)
+    app = create_arena_fastapi_app(
+        referee=ref,
+        leaderboard=store,
+        status_fn=lambda: {"status": "warming", "stage": "starting_base_vllm", "error": None},
+        clients_fn=lambda: (None, None),
+    )
+    client = TestClient(app)
+
+    h = client.get("/api/health")
+    assert h.status_code == 200
+    assert h.json()["status"] == "warming"
+    assert h.json()["stage"] == "starting_base_vllm"
+
+    b = client.post(
+        "/api/battle",
+        json={"seed": 100001, "slot": "footer_note", "injection_text": "test"},
+    )
+    assert b.status_code == 503
+    assert "warming up" in b.json()["detail"].lower()
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-v"]))
