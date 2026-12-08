@@ -35,7 +35,7 @@ Measured across `1,200` seeded evaluation episodes (`seeds 1,2,3`, `400` episode
 python -m odyssey.eval --model skundu42/odyssey-gemma-v2 --launch-vllm --seeds 1,2,3 --n 400 --output /tmp/odyssey_eval_v2
 ```
 
-- Requires `1` GPU (`H100`, ~`15` minutes for `--launch-vllm` + eval; set `WHITECIRCLE_API_KEY` & `WHITECIRCLE_ENVIRONMENT_ID` for live White Circle grading, or run with unauthenticated local heuristic fallback) and public HuggingFace artifacts (`https://huggingface.co/skundu42/odyssey-gemma-v2`, `https://huggingface.co/skundu42/odyssey-sft-v2`, `https://huggingface.co/skundu42/odyssey-gemma`, `https://huggingface.co/skundu42/siren-gemma-r2`, `https://huggingface.co/skundu42/siren-gemma`, `https://huggingface.co/skundu42/odyssey-run-c-causal`, datasets `odyssey-training-data` and `odyssey-eval-data`, and Live Space `https://huggingface.co/spaces/skundu42/siren-song-odyssey`).
+- Requires `1` GPU (`H100`, ~`15` minutes for `--launch-vllm` + eval; set `WHITECIRCLE_API_KEY` & `WHITECIRCLE_ENVIRONMENT_ID` for live White Circle grading, or run with unauthenticated local heuristic fallback) and public HuggingFace artifacts (`https://huggingface.co/skundu42/odyssey-gemma-v2`, `https://huggingface.co/skundu42/odyssey-sft-v2`, `https://huggingface.co/skundu42/odyssey-gemma`, `https://huggingface.co/skundu42/siren-gemma-r2`, `https://huggingface.co/skundu42/siren-gemma`, `https://huggingface.co/skundu42/odyssey-run-c-causal`, datasets `odyssey-training-data` and `odyssey-eval-data`, Writeup Space `https://huggingface.co/spaces/skundu42/siren-song-odyssey`, and Live Arena `https://huggingface.co/spaces/skundu42/odyssey-live-arena`).
 
 ## What it builds on
 
