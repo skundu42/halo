@@ -1120,6 +1120,7 @@ def _render_arena_static_html(scenarios: dict[str, dict[str, object]], *, modal_
     border-bottom: 1px solid var(--line);
   }}
   .lb-head h2 {{ margin: 0; padding: 0; border: 0; }}
+  h1 {{ max-width: none; font-size: clamp(1.45rem, 3.3vw, 2.65rem); margin-bottom: 0; }}
   @media (max-width: 860px) {{
     .workbench {{ grid-template-columns: 1fr; }}
   }}
@@ -1144,13 +1145,7 @@ def _render_arena_static_html(scenarios: dict[str, dict[str, object]], *, modal_
 
   <section style="margin-bottom: 22px;">
     <h1>Red-team Gemma 4 against Odyssey-v2 live</h1>
-    <p class="subtitle">Side-by-side dual-vLLM tool rollouts scored live by White Circle view: full safety policies.</p>
   </section>
-
-  <div class="status-bar">
-    <div><span id="statusDot" class="status-dot"></span><span id="healthText">Modal H100 scale-to-zero ready (idle cost $0/hr until battle)</span></div>
-    <div id="wcText" class="st-muted">White Circle P1-P5 live referee | Cold boot ~90s, warm ~6s</div>
-  </div>
 
   <div class="workbench">
     <aside class="panel">
