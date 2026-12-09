@@ -133,7 +133,7 @@ finetune:
     - "modal-vllm: skundu42/siren-gemma-r2"
   eval_command: "python -m odyssey.eval --model skundu42/odyssey-gemma-v2 --launch-vllm --seeds 1,2,3 --n 400 --output /tmp/odyssey_eval_v2"
   eval_data: "https://huggingface.co/datasets/skundu42/odyssey-eval-data"
-  post: ""
+  post: "https://x.com/SandipanKundu42/status/2130615499767603493"
 
 # ------------------------------------------------------------------------------------------------------------
 # 6. Best-use tracks                                                               (anything in partner_tracks)
