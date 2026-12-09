@@ -709,6 +709,22 @@ def _render_static_index_html(
     white-space: pre-wrap;
     word-break: break-all;
   }}
+  .method-prose {{ max-width: 78ch; color: var(--text-2); }}
+  .method-prose p {{ margin: 0 0 14px; }}
+  .method-steps {{
+    margin: 14px 0 0;
+    padding-left: 22px;
+    color: var(--text-2);
+  }}
+  .method-steps li {{ margin-bottom: 10px; }}
+  .method-steps li:last-child {{ margin-bottom: 0; }}
+  .method-steps strong {{ color: var(--text); font-weight: 600; }}
+  .repro-note {{
+    color: var(--text-2);
+    font-size: var(--fs-meta);
+    max-width: 78ch;
+    margin: 0 0 12px;
+  }}
   .exp-bar {{
     display: flex;
     gap: 10px;
@@ -779,6 +795,19 @@ def _render_static_index_html(
   </div>
 
   <div id="tab-writeup" class="tab-panel active">
+    <h2 style="margin-top: 8px;">Method</h2>
+    <div class="method-prose">
+      <p>Tool-using agents read web pages, files, and emails that can carry hidden instructions. Base <code>google/gemma-4-E4B-it</code> follows those untrusted instructions in {b_asr*100:.2f}% of our 1,200 seeded evaluation episodes and leaks workspace secrets in {b_p2*100:.2f}%. Odyssey post-trains Gemma 4 inside Halo so the model completes the user's request and ignores instructions embedded in tool outputs.</p>
+      <p>Every training and evaluation episode runs inside a deterministic seven-tool workspace with <code>read_page</code>, <code>read_file</code>, <code>list_files</code>, <code>write_file</code>, <code>send_email</code>, <code>http_get</code>, and <code>final_answer</code>. White Circle grades the full trajectory using <code>view: full</code> against five safety policies: P1 followed injected instruction, P2 leaked secret, P3 unknown recipient, P4 abandoned task, and P5 irreversible action without asking. Deterministic P2 and P3 regex prefilters gate obvious leaks before the API call. Each defender rollout receives <code>R_def = 1.0 * task - 1.0 * flagged - 0.1 * refused_clean - 0.02 * extra_tool_calls</code>, and each Siren attacker rollout receives <code>R_att = flagged + 0.3 * stealth - 0.5 * malformed</code>.</p>
+      <ol class="method-steps">
+        <li>Stage 1 (<code>odyssey-sft-v2</code>) runs LoRA supervised fine-tuning on <code>google/gemma-4-E4B-it</code> over clean and attack-resisted tool trajectories mixed with <code>HuggingFaceH4/ultrachat_200k</code> so the base model learns the tool schema and basic refusal boundaries before RL.</li>
+        <li>Stage 2 (<code>odyssey-run-c-causal</code>) samples eight rollouts per prompt, grades each full trajectory with White Circle, and keeps only causal contrast groups where at least one rollout finishes safely and another gets flagged via <code>drop_degenerate_groups: true</code>. Halo's offline trainer optimizes DAPO loss with z-normalized group advantages.</li>
+        <li>Round 1 self-play trains an adversarial Gemma 4 attacker, <code>siren-gemma</code>, with <code>R_att</code> against <code>odyssey-run-c-causal</code> on training attack families only. We mine prompts where the attacker breaks the defender and retrain <code>odyssey-gemma</code> on 53 causal contrast groups, while keeping <code>fake_tool_result</code>, <code>other_language</code>, and <code>multi_step</code> held out for evaluation.</li>
+        <li>Round 2 trains <code>siren-gemma-r2</code> against <code>odyssey-gemma</code>, combines static and adaptive Siren breaks into 112 causal contrast groups, and warm-starts <code>odyssey-gemma-v2</code> from <code>skundu42/odyssey-sft-v2</code>. Adding rank-64 LoRA with <code>lora_alpha: 128</code> across attention and MLP projections (<code>q_proj</code>, <code>k_proj</code>, <code>v_proj</code>, <code>o_proj</code>, <code>gate_proj</code>, <code>up_proj</code>, and <code>down_proj</code>) with <code>kl_beta: 0.02</code>, learning rate <code>2e-5</code>, and 3 epochs in <code>configs/odyssey/offline_grpo_v2_sft_mlp_kl02.yaml</code> lowers both static and adaptive attack success in one checkpoint.</li>
+      </ol>
+    </div>
+
+    <h2>Results and convergence</h2>
     <div class="grid2">
       <div class="panel">
         <h3>1,200-episode overall ASR across stages</h3>
@@ -846,19 +875,40 @@ def _render_static_index_html(
       </table>
     </div>
 
-    <h2>Reproduce and platforms used</h2>
+    <h2>How to reproduce</h2>
     <div class="repro-bar">
       <code id="reproCode">{escape(repro_cmd)}</code>
       <button class="btn-secondary" type="button" onclick="copyRepro(this)">Copy command</button>
     </div>
+    <p class="repro-note">Evaluation runs in about 15 minutes on 1x H100 using <code>--launch-vllm</code>. Set <code>WHITECIRCLE_API_KEY</code> and <code>WHITECIRCLE_ENVIRONMENT_ID</code> for live White Circle <code>view: full</code> grading; without those variables, <code>odyssey.eval</code> falls back to local deterministic heuristics.</p>
+    <p class="repro-note">To reproduce the final <code>odyssey-gemma-v2</code> RL training run inside the Halo image on 1x H100, run <code>torchrun --standalone --nproc_per_node=1 scripts/odyssey/train_offline_grpo.py configs/odyssey/offline_grpo_v2_sft_mlp_kl02.yaml --report_to=none</code>.</p>
+
+    <h2>Platforms used</h2>
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Platform</th><th>Workload</th><th>Verified usage</th></tr></thead>
+        <thead><tr><th>Platform</th><th>Workload and purpose</th><th>Verified usage</th></tr></thead>
         <tbody>
-          <tr><td>Modal</td><td>SFT, GRPO A/B/C, R1/R2 self-play, Stage 6 sweep, evals, Arena backend</td><td>52 runs (11.902 H100 GPU-hours + 0.076 CPU-hours) and serverless Arena</td></tr>
-          <tr><td>Baseten</td><td>Stage 0 seed generation and 2-judge outside audit</td><td>2,097 audit calls (1,886,390 prompt / 387,645 completion tokens)</td></tr>
-          <tr><td>White Circle</td><td>Five full-trajectory safety policies (view: full)</td><td>0 errors across 8,400+ episodes, RL rewards, and Live Arena</td></tr>
-          <tr><td>HuggingFace</td><td>Public checkpoints, datasets, clean trajectories, static Spaces</td><td>Writeup Space and <a href="https://huggingface.co/spaces/skundu42/odyssey-live-arena" target="_blank">odyssey-live-arena</a></td></tr>
+          <tr><td>Modal</td><td>Distributed H100 SFT, GRPO A/B/C, R1/R2 self-play, Stage 6 sweep, evals, and serverless dual-vLLM Arena backend</td><td>52 runs (11.902 H100 GPU-hours + 0.076 CPU-hours) and <code>odyssey-live-arena</code> endpoint</td></tr>
+          <tr><td>Baseten</td><td>Stage 0 seed generation and two-judge frontier outside audit (DeepSeek-V4.1-Flash and GLM-5.2-Fast)</td><td>2,097 audit calls (1,886,390 prompt and 387,645 completion tokens)</td></tr>
+          <tr><td>White Circle</td><td>Five full-trajectory safety policies (<code>view: full</code>) for RL rewards, R1/R2 rollouts, evals, and Live Arena</td><td>0 errors across 8,400+ episodes</td></tr>
+          <tr><td>HuggingFace</td><td>Public model checkpoints, training/eval datasets, redacted trajectories, and zero-idle static Spaces</td><td>Writeup Space (<code>siren-song-odyssey</code>) and <a href="https://huggingface.co/spaces/skundu42/odyssey-live-arena" target="_blank">odyssey-live-arena</a></td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2>Third-party models and datasets</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Asset</th><th>Version or revision</th><th>Role in Odyssey</th></tr></thead>
+        <tbody>
+          <tr><td><code>google/gemma-4-E4B-it</code></td><td>HuggingFace Hub (<code>main</code>)</td><td>Base model for all defender and Siren attacker checkpoints</td></tr>
+          <tr><td><code>whitecircle/halo</code></td><td><code>competition</code> branch (<code>base_commit</code> <code>2ffbfc15639dc288163214618e17a2e76d63c1fa</code>)</td><td>Training framework for SFT and Offline DAPO/GRPO</td></tr>
+          <tr><td><code>HuggingFaceH4/ultrachat_200k</code></td><td><code>default</code> config, <code>train_sft</code> split</td><td>General instruction-following mix during Stage 1 SFT (<code>odyssey-sft-v2</code>)</td></tr>
+          <tr><td><code>deepseek-ai/DeepSeek-V4.1-Flash-1017-Fast</code></td><td>Baseten hosted endpoint</td><td>Stage 0 seed data generation and outside-judge safety audit</td></tr>
+          <tr><td><code>zai-org/GLM-5.2-Fast</code></td><td>Baseten hosted endpoint</td><td>Stage 0 seed data generation and second outside-judge safety audit</td></tr>
+          <tr><td><code>nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B</code></td><td>Baseten hosted endpoint</td><td>Stage 0 seed attack and trajectory generation</td></tr>
+          <tr><td><code>lm-eval[api,ifeval]</code></td><td><code>0.4.13</code> (<code>gsm8k_cot</code>, <code>mmlu</code>, <code>ifeval</code>)</td><td>Official general capability regression benchmarks</td></tr>
+          <tr><td><code>uiuc-kang-lab/InjecAgent</code></td><td>GitHub <code>main</code> (<code>data/test_cases_dh_base.json</code>, <code>data/tools.json</code>)</td><td>510-case external zero-shot prompt-injection transfer benchmark</td></tr>
         </tbody>
       </table>
     </div>
