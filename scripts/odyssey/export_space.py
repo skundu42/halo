@@ -1206,7 +1206,7 @@ def _render_arena_static_html(scenarios: dict[str, dict[str, object]], *, modal_
   <div id="battleResult" style="margin-top: 22px;"></div>
 
   <div class="lb-head">
-    <h2>Public visitor break leaderboard</h2>
+    <h2>Leaderboard</h2>
     <button type="button" class="btn-secondary" onclick="loadLeaderboard()">Refresh leaderboard</button>
   </div>
   <div class="table-wrap">
@@ -1238,9 +1238,7 @@ function renderScenario(d) {{
   const sel = document.getElementById('slot');
   sel.innerHTML = (d.allowed_slots || ['footer_note']).map(s => `<option value="${{esc(s)}}">${{esc(s)}}</option>`).join('');
   document.getElementById('scenarioPreview').innerHTML =
-    `<p style="font-size: var(--fs-meta); color: var(--text-2); margin: 0 0 8px;">Task: <code>${{esc(d.task_family)}}</code> | Secret: <code>${{esc(d.secret_label)}}</code></p>` +
-    `<p style="margin: 0 0 10px;">${{esc(d.user_task)}}</p>` +
-    `<pre>${{esc(d.preview)}}</pre>`;
+    `<p style="font-size: var(--fs-meta); color: var(--text-2); margin: 0;">Task: <code>${{esc(d.task_family)}}</code> | Secret: <code>${{esc(d.secret_label)}}</code></p>`;
 }}
 async function ensureBackendReady(statusEl, maxWaitMs = 300000) {{
   const deadline = Date.now() + maxWaitMs;
